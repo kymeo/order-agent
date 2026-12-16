@@ -19,7 +19,20 @@
 - `after_sales_tickets(ticket_id PK, order_id, user_id, shop_id, type, status OPEN|WAITING_APPROVAL|RESOLVED|REJECTED|CANCELLED, summary, created_at, updated_at)`
 - `approval_tasks(approval_id PK, thread_id, ticket_id, order_id, shop_id, requested_amount_cents, approved_amount_cents NULL, rule_code, reason, status ApprovalStatus, supervisor_id, supervisor_comment, created_at, decided_at)`
 - `refund_callback_dlq(id PK, operation_id, payload_json, last_error, attempts, created_at)`
-- 种子：≥ 3 店铺 × ≥ 20 订单（合成数据），覆盖 PAID/SHIPPED/DELIVERED、各类目、VIP、高风险、已拆封、超期。
+- 种子：3 店铺 × ≥ 20 订单（合成数据），覆盖 PAID/SHIPPED/DELIVERED、各类目、VIP、高风险、已拆封、超期；日期按业务日 `BUSINESS_DATE`（默认 `2026-12-16`）固定编写，评测可复现。
+- `shop_policy_rules(shop_id, policy_version, effective_date, expiry_date NULL, standard_return_days, vip_return_days, hard_max_days, fast_auto_max_cents, audited_auto_max_cents, non_returnable_categories TEXT[], opened_non_returnable_categories TEXT[])`：Guard 按**下单日**取生效版本构造 `PolicyRuleConfig`（结构化规则入库，政策文本只负责解释与引用）。
+
+### 店铺政策矩阵（trade 种子行 与 rag 政策原文必须一致）
+| shop_id | 版本 | 生效区间 | 标准/VIP/硬上限天数 | 不可退类目 | 拆封不可退 |
+| --- | --- | --- | --- | --- | --- |
+| `SHOP_A` 服饰 | `A-2025` | 2025-01-01 ~ 2026-10-01 | 7 / 15 / 30 | CUSTOMIZED, INTIMATE_APPAREL | - |
+| `SHOP_A` | `A-2026Q4` | 2026-10-01 ~ | 15 / 30 / 45 | CUSTOMIZED, INTIMATE_APPAREL | - |
+| `SHOP_B` 数码 | `B-2025` | 2025-01-01 ~ 2026-07-01 | 7 / 15 / 30 | VIRTUAL_DIGITAL, CUSTOMIZED | - |
+| `SHOP_B` | `B-2026H2` | 2026-07-01 ~ | 7 / 15 / 30 | VIRTUAL_DIGITAL, CUSTOMIZED, GIFT_CARD | SOFTWARE |
+| `SHOP_C` 美妆生鲜 | `C-2025` | 2025-01-01 ~ 2026-09-01 | 7 / 15 / 30 | FRESH_FOOD | COSMETICS, PERSONAL_CARE |
+| `SHOP_C` | `C-2026Q4` | 2026-09-01 ~ | 7 / 10 / 20 | FRESH_FOOD, INTIMATE_APPAREL | COSMETICS, PERSONAL_CARE |
+
+金额阈值全店统一：`≤ 5000` 秒退、`5001–20000` 审计自动退、`> 20000` HITL。
 
 ## 3. MCP 工具（mcp-server `/mcp`，读写严格分组）
 读：`get_order(order_id)`、`list_user_orders(user_id)`、`get_logistics(order_id)`、`get_refund_status(order_id)`、`evaluate_refund_policy(ticket_id, order_id, amount_cents, reason, evaluation_date?)`（服务端用库内订单字段跑 `PolicyGuard`，零写入）
