@@ -8,7 +8,7 @@
   "build_cmd": "mvn -B -DskipTests package",
   "lint_cmd": "kmode scan --root . --compact",
   "typecheck_cmd": "mvn -B test-compile",
-  "unit_test_cmd": "mvn -B test -Dtest=PolicyGuardTest -Dsurefire.failIfNoSpecifiedTests=false",
+  "unit_test_cmd": "mvn -B test \"-Dtest=PolicyGuardTest\" \"-Dsurefire.failIfNoSpecifiedTests=false\"",
   "test_cmd": "mvn -B test",
   "e2e_cmd": "uv run --project eval pytest eval/tests -q",
   "quality_gate_cmd": "mvn -B test && kmode scan --root . --compact",
