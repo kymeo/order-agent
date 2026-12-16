@@ -7,7 +7,7 @@
 ## 2. 已拍板口径
 - **模块**：父 POM + `order-common`（金额/状态机/PolicyGuard/幂等键）+ `order-mcp-server`（8081，Streamable HTTP MCP + PG/Redisson 写网关 + Redis Stream 回调/DLQ）+ `order-agent-app`（8080，WebFlux SSE + StateGraph + PG Checkpoint + 混合 RAG + Advisors + 静态 UI）+ `eval/`（uv Python 黑盒评测压测）。
 - **策略**：金额统一整数分 `long`；三档策略：`≤ 5000 分`（50 元）合规秒退、`5001–20000 分` 合规审计自动退、`> 20000 分`（200 元）/超期特批/高风险触发 HITL 挂起审批（可改额续跑）。
-- **提交与交接红线**：① 每过绿 1 切片即小步原子提交（提交前必跑精确单测并核 `git diff --cached`）；② 单行 Conventional Commits `<type>(<scope>): <短语>` ≤ 50 字符无句号；③ 禁绝对路径，UTF-8 无 BOM + LF，不入库 `.env`/密钥/`target/`/`.venv/`，每里程碑更新 `handoff.md`（≤ 25 行）。
+- **提交与交接红线**：① 每过绿 1 切片即小步原子提交（提交前必跑精确单测并核 `git diff --cached`）；② 单行 Conventional Commits ≤ 50 字符无句号；③ 禁绝对路径，UTF-8 无 BOM + LF，不入库 `.env`/密钥/`target/`/`.venv/`，每里程碑更新 `handoff.md`（≤ 25 行）；④ 已验证里程碑同步更新 `career-vault` 4 处（`projects/order-agent.md`、`projects/README.md`、`evidence/claims-ledger.json`、`resume/status.md`，先读其 `AGENTS.md`，禁写绝对路径/未验数据，不改 `resume/current/`）。
 
 ## 3. 不变量与高危红线 [高]
 - **资金精度**：全链路整数分 `long`，校验 `amount > 0` 且 `refunded_cents + amount <= paid_cents`。
