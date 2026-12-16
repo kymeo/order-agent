@@ -1,0 +1,56 @@
+server:
+  port: ${AGENT_APP_PORT:8080}
+
+spring:
+  application:
+    name: order-agent-app
+  config:
+    import: optional:file:.env[.properties],optional:file:../.env[.properties]
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB:order_agent}
+    username: ${POSTGRES_USER:order_agent}
+    password: ${POSTGRES_PASSWORD:order_agent_dev}
+    hikari:
+      maximum-pool-size: 20
+  flyway:
+    enabled: true
+    locations: classpath:db/migration/agent
+    table: flyway_history_agent
+    baseline-on-migrate: true
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+  ai:
+    openai:
+      base-url: ${LLM_BASE_URL:https://api.minimaxi.com}
+      api-key: ${LLM_API_KEY:missing}
+      chat:
+        options:
+          model: ${LLM_CHAT_MODEL:MiniMax-M3.1-Flash}
+          temperature: 0.1
+    mcp:
+      client:
+        enabled: true
+        type: SYNC
+        request-timeout: 20s
+        initialized: false
+        streamable-http:
+          connections:
+            order-mcp:
+              url: ${MCP_SERVER_URL:http://localhost:8081}
+              endpoint: /mcp
+
+order-agent:
+  llm:
+    mode: ${LLM_MODE:auto}
+    max-steps: 8
+    max-tokens-per-thread: 20000
+  rag:
+    top-k: 5
+    rrf-k: 60
+    candidate-k: 20
+  hitl:
+    fast-auto-max-cents: 5000
+    audited-auto-max-cents: 20000
+  mcp-admin-base-url: ${MCP_SERVER_URL:http://localhost:8081}
