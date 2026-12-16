@@ -1,0 +1,36 @@
+# Build & Java
+target/
+*.class
+*.jar
+*.war
+!/.mvn/wrapper/maven-wrapper.jar
+
+# Secrets & local env (NEVER commit)
+.env
+.env.*
+!.env.example
+
+# Python / uv
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Local runtime data & logs
+.local-runtime/
+pgdata/
+redisdata/
+*.log
+*.pid
+
+# IDE & OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,47 @@
+{
+  "schema_version": 2,
+  "repo_type": "personal",
+  "stack": "java",
+  "domains": ["java-backend", "ai-agent", "rag", "mcp", "web-ui", "eval"],
+  "base_branch": "main",
+  "dev_cmd": "pwsh -File scripts/dev-up.ps1",
+  "build_cmd": "mvn -B -DskipTests package",
+  "lint_cmd": "kmode scan --root . --compact",
+  "typecheck_cmd": "mvn -B test-compile",
+  "unit_test_cmd": "mvn -B test -Dtest=PolicyGuardTest -Dsurefire.failIfNoSpecifiedTests=false",
+  "test_cmd": "mvn -B test",
+  "e2e_cmd": "uv run --project eval pytest eval/tests -q",
+  "quality_gate_cmd": "mvn -B test && kmode scan --root . --compact",
+  "prefs": {
+    "subagent_confirm": "heavy_only",
+    "deploy_mode": "ask_before_deploy",
+    "human_only": [
+      "prod_write_data",
+      "prod_change_config",
+      "prod_deploy",
+      "external_message",
+      "create_or_push_github_remote",
+      "modify_core_plan_contract"
+    ],
+    "ask_before": [
+      "push_shared_branch",
+      "staging_deploy",
+      "trigger_remote_job",
+      "change_shared_config_or_data",
+      "edit_shared_rules"
+    ],
+    "ai_autonomous": [
+      "read_code",
+      "run_local_tests",
+      "run_kmode_cli",
+      "readonly_inspect",
+      "dispatch_swarm_workers"
+    ]
+  },
+  "env_tools": {
+    "postgres": "localhost:5432/order_agent",
+    "redis": "localhost:6379",
+    "mcp_server": "http://localhost:8081/mcp",
+    "agent_app": "http://localhost:8080"
+  }
+}
