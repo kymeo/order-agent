@@ -54,18 +54,27 @@ if ($dockerCmd) {
             & initdb -D $pgData -U postgres -E UTF8 --no-locale | Out-Null
             Add-Content -Path (Join-Path $pgData 'postgresql.conf') -Value "`nport = $pgPort`nlisten_addresses = '127.0.0.1'"
         }
-        & pg_ctl -D $pgData -l $pgLog start | Out-Null
-        Start-Sleep -Seconds 2
+        # Detached launch: piping pg_ctl output makes the shell hang (postgres inherits the pipe handle on Windows)
+        Start-Process -FilePath 'pg_ctl' -ArgumentList @('-D', $pgData, '-l', $pgLog, 'start') -WindowStyle Hidden
+        $deadline = (Get-Date).AddSeconds(30)
+        while (-not (Test-TcpPort ([int]$pgPort)) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+        if (-not (Test-TcpPort ([int]$pgPort))) { throw "PostgreSQL failed to start; see $pgLog" }
         $env:PGPASSWORD = $pgPass
-        $roleExists = (& psql -h 127.0.0.1 -p $pgPort -U postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='$pgUser'").Trim()
+        $roleExists = "$(& psql -h 127.0.0.1 -p $pgPort -U postgres -tAc "SELECT 1 FROM pg_roles WHERE rolname='$pgUser'")".Trim()
         if ($roleExists -ne '1') {
             & psql -h 127.0.0.1 -p $pgPort -U postgres -c "CREATE ROLE $pgUser WITH LOGIN SUPERUSER PASSWORD '$pgPass';" | Out-Null
         }
-        $dbExists = (& psql -h 127.0.0.1 -p $pgPort -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname='$pgDb'").Trim()
+        $dbExists = "$(& psql -h 127.0.0.1 -p $pgPort -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname='$pgDb'")".Trim()
         if ($dbExists -ne '1') {
             & psql -h 127.0.0.1 -p $pgPort -U postgres -c "CREATE DATABASE $pgDb OWNER $pgUser;" | Out-Null
         }
         & psql -h 127.0.0.1 -p $pgPort -U $pgUser -d $pgDb -c 'CREATE EXTENSION IF NOT EXISTS vector;' | Out-Null
+        $testDb = "${pgDb}_test"
+        $testExists = "$(& psql -h 127.0.0.1 -p $pgPort -U postgres -tAc "SELECT 1 FROM pg_database WHERE datname='$testDb'")".Trim()
+        if ($testExists -ne '1') {
+            & psql -h 127.0.0.1 -p $pgPort -U postgres -c "CREATE DATABASE $testDb OWNER $pgUser;" | Out-Null
+        }
+        & psql -h 127.0.0.1 -p $pgPort -U $pgUser -d $testDb -c 'CREATE EXTENSION IF NOT EXISTS vector;' | Out-Null
         Write-Host "[infra] PostgreSQL + pgvector ready on 127.0.0.1:$pgPort/$pgDb"
     } else {
         Write-Host "[infra] PostgreSQL already listening on 127.0.0.1:$pgPort"
@@ -75,7 +84,8 @@ if ($dockerCmd) {
         $redisDir = Join-Path $runtimeDir 'redisdata'
         New-Item -ItemType Directory -Force -Path $redisDir | Out-Null
         $redisLog = Join-Path $runtimeDir 'redis.log'
-        Start-Process -FilePath 'redis-server' -ArgumentList @('--port', $redisPort, '--dir', $redisDir, '--save', '') -RedirectStandardOutput $redisLog -RedirectStandardError (Join-Path $runtimeDir 'redis.err.log') -WindowStyle Hidden
+        # No stdout redirect: redirected handles get inherited and keep the caller's pipe open forever
+        Start-Process -FilePath 'redis-server' -ArgumentList @('--port', $redisPort, '--dir', "`"$redisDir`"", '--logfile', "`"$redisLog`"", '--save', '""') -WindowStyle Hidden
         Start-Sleep -Seconds 1
         Write-Host "[infra] Redis started on 127.0.0.1:$redisPort"
     } else {
