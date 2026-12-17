@@ -22,7 +22,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:postgresql://localhost:5432/order_agent_test",
-        "spring.flyway.clean-disabled=false"
+        "spring.flyway.clean-disabled=false",
+        "order-mcp.callback.scheduler-enabled=false"
 })
 class SubmitRefundGatewayTest {
 

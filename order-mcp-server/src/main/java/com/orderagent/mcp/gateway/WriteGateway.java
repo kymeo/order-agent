@@ -3,10 +3,13 @@ package com.orderagent.mcp.gateway;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orderagent.common.idempotency.OperationIdGenerator;
+import com.orderagent.mcp.callback.RefundCallbackPublisher;
 import com.orderagent.mcp.config.OrderMcpProperties;
 import com.orderagent.mcp.gateway.db.LedgerRecord;
 import com.orderagent.mcp.gateway.db.LedgerRepository;
 import org.redisson.api.RLock;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.redisson.api.RedissonClient;
 import org.springframework.stereotype.Service;
 
@@ -29,11 +32,13 @@ public class WriteGateway {
     private static final String ACTION_UPDATE_ADDRESS = "update_shipping_address";
     private static final String ACTION_CREATE_TICKET = "create_after_sales_ticket";
     private static final String LOCK_PREFIX = "lock:order:";
+    private static final Logger log = LoggerFactory.getLogger(WriteGateway.class);
 
     private final LedgerRepository ledgerRepository;
     private final RefundWriteService refundWriteService;
     private final ApprovalWriteService approvalWriteService;
     private final OrderOpsWriteService orderOpsWriteService;
+    private final RefundCallbackPublisher callbackPublisher;
     private final RedissonClient redissonClient;
     private final ObjectMapper objectMapper;
     private final OrderMcpProperties properties;
@@ -42,6 +47,7 @@ public class WriteGateway {
                         RefundWriteService refundWriteService,
                         ApprovalWriteService approvalWriteService,
                         OrderOpsWriteService orderOpsWriteService,
+                        RefundCallbackPublisher callbackPublisher,
                         RedissonClient redissonClient,
                         ObjectMapper objectMapper,
                         OrderMcpProperties properties) {
@@ -49,6 +55,7 @@ public class WriteGateway {
         this.refundWriteService = refundWriteService;
         this.approvalWriteService = approvalWriteService;
         this.orderOpsWriteService = orderOpsWriteService;
+        this.callbackPublisher = callbackPublisher;
         this.redissonClient = redissonClient;
         this.objectMapper = objectMapper;
         this.properties = properties;
@@ -187,13 +194,14 @@ public class WriteGateway {
 
         RLock lock = redissonClient.getLock(LOCK_PREFIX + orderId);
         boolean acquired = false;
+        ToolResponse response;
         try {
             acquired = lock.tryLock(properties.getLock().getWaitMs(), properties.getLock().getLeaseMs(), TimeUnit.MILLISECONDS);
             if (!acquired) {
                 return new ToolResponse(false, operationId, "ERROR", "ERR_ORDER_LOCK_TIMEOUT",
                         "Timed out waiting for order lock: " + orderId, Map.of(), false);
             }
-            return transactionalCall.apply(operationId);
+            response = transactionalCall.apply(operationId);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return new ToolResponse(false, operationId, "ERROR", "ERR_LOCK_INTERRUPTED",
@@ -204,6 +212,25 @@ public class WriteGateway {
             if (acquired && lock.isHeldByCurrentThread()) {
                 lock.unlock();
             }
+        }
+
+        // The transaction is committed and the lock released; now the simulated payment channel emits its callback.
+        if (ACTION_SUBMIT_REFUND.equals(action) && response.ok() && !response.replayed()) {
+            publishRefundCallback(operationId, response);
+        }
+        return response;
+    }
+
+    private void publishRefundCallback(String operationId, ToolResponse response) {
+        try {
+            callbackPublisher.publishSuccess(
+                    operationId,
+                    String.valueOf(response.data().get("refund_id")),
+                    String.valueOf(response.data().get("txn_id")),
+                    ((Number) response.data().get("amount_cents")).longValue());
+        } catch (RuntimeException e) {
+            // The refund is already accepted and durable; the callback can be replayed/retried out of band.
+            log.warn("Failed to publish refund callback for operation {}: {}", operationId, e.getMessage());
         }
     }
 

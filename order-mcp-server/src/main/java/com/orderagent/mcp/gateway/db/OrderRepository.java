@@ -47,6 +47,13 @@ public class OrderRepository {
                 newAddress, orderId, expectedVersion);
     }
 
+    public int applyRefundSuccess(String orderId, long expectedVersion, long newRefundedCents, OrderStatus newStatus) {
+        return jdbc.update(
+                "UPDATE orders SET refunded_amount_cents = ?, status = ?, version = version + 1, updated_at = now() "
+                        + "WHERE order_id = ? AND version = ?",
+                newRefundedCents, newStatus.name(), orderId, expectedVersion);
+    }
+
     public int bumpVersion(String orderId, long expectedVersion) {
         return jdbc.update(
                 "UPDATE orders SET version = version + 1, updated_at = now() WHERE order_id = ? AND version = ?",

@@ -51,6 +51,19 @@ public class RefundRepository {
         return rows.stream().findFirst();
     }
 
+    public Optional<RefundRow> findByIdForUpdate(String refundId) {
+        List<RefundRow> rows = jdbc.query(
+                "SELECT " + COLUMNS + " FROM refund_records WHERE refund_id = ? FOR UPDATE", this::map, refundId);
+        return rows.stream().findFirst();
+    }
+
+    public int markSucceeded(String refundId) {
+        return jdbc.update(
+                "UPDATE refund_records SET status = 'SUCCEEDED', updated_at = now() "
+                        + "WHERE refund_id = ? AND status = 'PROCESSING'",
+                refundId);
+    }
+
     public int promoteToProcessing(String refundId, long amountCents, String ruleCode, String reason, String approvedBy) {
         return jdbc.update(
                 "UPDATE refund_records SET amount_cents = ?, status = 'PROCESSING', rule_code = ?, reason = ?, "
