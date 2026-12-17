@@ -47,6 +47,8 @@ order-agent:
     mode: ${LLM_MODE:auto}
     max-steps: 8
     max-tokens-per-thread: 20000
+    model: ${LLM_CHAT_MODEL:DeepSeek-Flash}
+    timeout-ms: 15000
   rag:
     top-k: 5
     rrf-k: 60

@@ -1,0 +1,270 @@
+package com.orderagent.agent.support;
+
+import com.orderagent.agent.gateway.McpToolResult;
+import com.orderagent.agent.gateway.OrderToolGateway;
+import com.orderagent.common.policy.PolicyGuard;
+import com.orderagent.common.policy.PolicyGuardResult;
+import com.orderagent.common.policy.PolicyRuleConfig;
+import com.orderagent.common.policy.RefundProposal;
+import com.orderagent.common.state.OrderStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import java.time.LocalDate;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * Deterministic in-memory MCP seam for graph/REST tests. Uses the real PolicyGuard for evaluations.
+ */
+public class FakeOrderToolGateway implements OrderToolGateway {
+
+    private final Map<String, Map<String, Object>> orders = new ConcurrentHashMap<>();
+    public final List<Map<String, Object>> submittedRefunds = new CopyOnWriteArrayList<>();
+    public final List<Map<String, Object>> createdApprovals = new CopyOnWriteArrayList<>();
+    public final List<Map<String, Object>> cancelledReservations = new CopyOnWriteArrayList<>();
+    private final AtomicInteger sequence = new AtomicInteger();
+    private final JdbcTemplate jdbc;
+    private volatile CountDownLatch evaluateGate;
+    private volatile CountDownLatch evaluateEntered;
+
+    public FakeOrderToolGateway() {
+        this(null);
+    }
+
+    public FakeOrderToolGateway(JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+        seedOrders();
+    }
+
+    public void reset() {
+        submittedRefunds.clear();
+        createdApprovals.clear();
+        cancelledReservations.clear();
+        sequence.set(0);
+        evaluateGate = null;
+        evaluateEntered = null;
+        seedOrders();
+    }
+
+    public void blockNextEvaluate(CountDownLatch gate, CountDownLatch entered) {
+        this.evaluateGate = gate;
+        this.evaluateEntered = entered;
+    }
+
+    private void seedOrders() {
+        orders.clear();
+        orders.put("ORD-A-001", order("ORD-A-001", "SHOP_A", "USR-2001", "APPAREL", 5000, 0, "DELIVERED",
+                "2026-12-05", "2026-12-14"));
+        orders.put("ORD-A-004", order("ORD-A-004", "SHOP_A", "USR-2004", "APPAREL", 35000, 0, "DELIVERED",
+                "2026-11-30", "2026-12-13"));
+        orders.put("ORD-C-005", order("ORD-C-005", "SHOP_C", "USR-4005", "INTIMATE_APPAREL", 5200, 0, "DELIVERED",
+                "2026-09-10", "2026-09-12"));
+    }
+
+    private Map<String, Object> order(String orderId, String shopId, String userId, String category,
+                                      long paid, long refunded, String status, String orderDate, String deliveredDate) {
+        Map<String, Object> order = new LinkedHashMap<>();
+        order.put("orderId", orderId);
+        order.put("shopId", shopId);
+        order.put("userId", userId);
+        order.put("itemName", "测试商品");
+        order.put("category", category);
+        order.put("paidAmountCents", paid);
+        order.put("refundedAmountCents", refunded);
+        order.put("status", status);
+        order.put("orderDate", orderDate);
+        order.put("deliveredDate", deliveredDate);
+        order.put("vipMember", false);
+        order.put("highRiskFlag", false);
+        order.put("openedPackage", false);
+        order.put("shippingAddress", "杭州市西湖区文三路100号");
+        order.put("trackingNo", "SF000000000001");
+        order.put("logisticsStatus", "已签收");
+        order.put("version", 0);
+        return order;
+    }
+
+    @Override
+    public McpToolResult getOrder(String orderId) {
+        Map<String, Object> order = orders.get(orderId);
+        if (order == null) {
+            return new McpToolResult(false, null, "ERROR", "ERR_ORDER_NOT_FOUND", "Order not found: " + orderId,
+                    Map.of(), false);
+        }
+        return new McpToolResult(true, null, "OK", null, "ok", order, false);
+    }
+
+    @Override
+    public McpToolResult getRefundStatus(String orderId) {
+        return getOrder(orderId);
+    }
+
+    @Override
+    public McpToolResult evaluateRefundPolicy(String ticketId, String orderId, long amountCents, String reason,
+                                              String evaluationDate) {
+        CountDownLatch gate = evaluateGate;
+        CountDownLatch entered = evaluateEntered;
+        if (gate != null) {
+            evaluateGate = null;
+            evaluateEntered = null;
+            entered.countDown();
+            try {
+                gate.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        Map<String, Object> order = orders.get(orderId);
+        if (order == null) {
+            return new McpToolResult(false, null, "ERROR", "ERR_ORDER_NOT_FOUND", "Order not found: " + orderId,
+                    Map.of(), false);
+        }
+        String shopId = (String) order.get("shopId");
+        LocalDate orderDate = LocalDate.parse((String) order.get("orderDate"));
+        LocalDate deliveredDate = order.get("deliveredDate") == null ? null
+                : LocalDate.parse((String) order.get("deliveredDate"));
+        LocalDate evaluation = evaluationDate == null ? LocalDate.of(2026, 12, 16) : LocalDate.parse(evaluationDate);
+        PolicyRuleConfig config = configFor(shopId, orderDate);
+        PolicyGuardResult guard = new PolicyGuard(config).evaluateRefund(new RefundProposal(
+                ticketId, orderId, shopId, (String) order.get("userId"), amountCents, reason,
+                (String) order.get("category"), orderDate, deliveredDate, evaluation,
+                ((Number) order.get("paidAmountCents")).longValue(),
+                ((Number) order.get("refundedAmountCents")).longValue(),
+                OrderStatus.valueOf((String) order.get("status")),
+                Boolean.TRUE.equals(order.get("vipMember")),
+                Boolean.TRUE.equals(order.get("highRiskFlag")),
+                Boolean.TRUE.equals(order.get("openedPackage")),
+                false, null));
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("order_id", orderId);
+        data.put("shop_id", shopId);
+        data.put("amount_cents", amountCents);
+        data.put("decision", guard.decision().name());
+        data.put("rule_code", guard.ruleCode());
+        data.put("reason", guard.reason());
+        data.put("approved_amount_cents", guard.approvedAmountCents());
+        data.put("write_allowed", guard.writeAllowed());
+        data.put("policy_version", policyVersionFor(shopId, orderDate));
+        data.put("evaluation_date", evaluation.toString());
+        return new McpToolResult(true, null, guard.decision().name(), guard.ruleCode(), guard.reason(), data, false);
+    }
+
+    @Override
+    public McpToolResult submitRefund(String ticketId, String orderId, long amountCents, String reason,
+                                      String approvalId) {
+        Map<String, Object> call = new LinkedHashMap<>();
+        call.put("ticket_id", ticketId);
+        call.put("order_id", orderId);
+        call.put("amount_cents", amountCents);
+        call.put("reason", reason);
+        call.put("approval_id", approvalId);
+        submittedRefunds.add(call);
+        int id = sequence.incrementAndGet();
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("refund_id", "RF-FAKE-" + id);
+        data.put("txn_id", "TX-FAKE-" + id);
+        data.put("order_id", orderId);
+        data.put("amount_cents", amountCents);
+        data.put("order_status", "REFUND_PENDING");
+        data.put("refund_status", "PROCESSING");
+        return new McpToolResult(true, "op-fake-" + id, "AUTO_APPROVE_FAST", "AUTO_FAST_UNDER_50_YUAN",
+                "Refund submitted", data, false);
+    }
+
+    @Override
+    public McpToolResult createApprovalTask(String ticketId, String threadId, String orderId, long amountCents,
+                                            String ruleCode, String reason) {
+        Map<String, Object> call = new LinkedHashMap<>();
+        call.put("ticket_id", ticketId);
+        call.put("thread_id", threadId);
+        call.put("order_id", orderId);
+        call.put("amount_cents", amountCents);
+        call.put("rule_code", ruleCode);
+        call.put("reason", reason);
+        createdApprovals.add(call);
+        int id = sequence.incrementAndGet();
+        String approvalId = String.format("AP-FAKE-%04d", id);
+        if (jdbc != null) {
+            Map<String, Object> order = orders.get(orderId);
+            String shopId = order == null ? "SHOP_A" : String.valueOf(order.get("shopId"));
+            jdbc.update("INSERT INTO approval_tasks (approval_id, thread_id, ticket_id, order_id, shop_id, "
+                            + "requested_amount_cents, rule_code, reason, status) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'PENDING')",
+                    approvalId, threadId, ticketId, orderId, shopId, amountCents, ruleCode, reason);
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("approval_id", approvalId);
+        data.put("refund_id", "RF-FAKE-" + id);
+        data.put("order_id", orderId);
+        data.put("amount_cents", amountCents);
+        data.put("order_status", "REFUND_PENDING");
+        data.put("refund_status", "PENDING_APPROVAL");
+        data.put("approval_status", "PENDING");
+        return new McpToolResult(true, "op-fake-" + id, "REQUIRE_HITL", ruleCode, "Approval task created",
+                data, false);
+    }
+
+    @Override
+    public McpToolResult cancelRefundReservation(String ticketId, String orderId, String approvalId) {
+        Map<String, Object> call = new LinkedHashMap<>();
+        call.put("ticket_id", ticketId);
+        call.put("order_id", orderId);
+        call.put("approval_id", approvalId);
+        cancelledReservations.add(call);
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("approval_id", approvalId);
+        data.put("order_id", orderId);
+        data.put("order_status", "DELIVERED");
+        data.put("refund_status", "CANCELLED");
+        data.put("approval_status", "CANCELLED");
+        return new McpToolResult(true, "op-fake-cancel", "CANCELLED", null, "Reservation cancelled", data, false);
+    }
+
+    @Override
+    public McpToolResult updateShippingAddress(String ticketId, String orderId, String newAddress) {
+        return new McpToolResult(true, "op-fake-address", "AUTO_ADDRESS_UPDATE", "AUTO_ADDRESS_UPDATE", "ok",
+                Map.of("order_id", orderId, "shipping_address", newAddress), false);
+    }
+
+    @Override
+    public McpToolResult createAfterSalesTicket(String ticketId, String orderId, String userId, String type,
+                                                String summary) {
+        return new McpToolResult(true, "op-fake-ticket", "CREATED", null, "ok",
+                Map.of("ticket_id", ticketId, "order_id", orderId, "status", "OPEN"), false);
+    }
+
+    private String policyVersionFor(String shopId, LocalDate orderDate) {
+        return switch (shopId) {
+            case "SHOP_A" -> orderDate.isBefore(LocalDate.of(2026, 10, 1)) ? "A-2025" : "A-2026Q4";
+            case "SHOP_B" -> orderDate.isBefore(LocalDate.of(2026, 7, 1)) ? "B-2025" : "B-2026H2";
+            default -> orderDate.isBefore(LocalDate.of(2026, 9, 1)) ? "C-2025" : "C-2026Q4";
+        };
+    }
+
+    private PolicyRuleConfig configFor(String shopId, LocalDate orderDate) {
+        return switch (shopId) {
+            case "SHOP_A" -> orderDate.isBefore(LocalDate.of(2026, 10, 1))
+                    ? new PolicyRuleConfig(5000, 20000, 7, 15, 30,
+                    Set.of("CUSTOMIZED", "INTIMATE_APPAREL"), Set.of())
+                    : new PolicyRuleConfig(5000, 20000, 15, 30, 45,
+                    Set.of("CUSTOMIZED", "INTIMATE_APPAREL"), Set.of());
+            case "SHOP_B" -> orderDate.isBefore(LocalDate.of(2026, 7, 1))
+                    ? new PolicyRuleConfig(5000, 20000, 7, 15, 30,
+                    Set.of("VIRTUAL_DIGITAL", "CUSTOMIZED"), Set.of())
+                    : new PolicyRuleConfig(5000, 20000, 7, 15, 30,
+                    Set.of("VIRTUAL_DIGITAL", "CUSTOMIZED", "GIFT_CARD"), Set.of("SOFTWARE"));
+            default -> orderDate.isBefore(LocalDate.of(2026, 9, 1))
+                    ? new PolicyRuleConfig(5000, 20000, 7, 15, 30,
+                    Set.of("FRESH_FOOD"), Set.of("COSMETICS", "PERSONAL_CARE"))
+                    : new PolicyRuleConfig(5000, 20000, 7, 10, 20,
+                    Set.of("FRESH_FOOD", "INTIMATE_APPAREL"), Set.of("COSMETICS", "PERSONAL_CARE"));
+        };
+    }
+}
