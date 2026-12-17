@@ -21,7 +21,7 @@ INSERT INTO orders (order_id, shop_id, user_id, item_name, category, paid_amount
     ('ORD-A-009', 'SHOP_A', 'USR-2009', '定制刺绣夹克', 'CUSTOMIZED', 18000, 0, 'DELIVERED', DATE '2026-12-05', DATE '2026-12-13', FALSE, FALSE, FALSE, '苏州市工业园区星湖街18号', 'SF202612130009', '已签收'),
     ('ORD-A-010', 'SHOP_A', 'USR-2010', '贴身内衣套装', 'INTIMATE_APPAREL', 4500, 0, 'DELIVERED', DATE '2026-12-06', DATE '2026-12-13', FALSE, FALSE, TRUE, '杭州市滨江区江南大道21号', 'SF202612130010', '已签收'),
     ('ORD-A-011', 'SHOP_A', 'USR-2011', '亚麻衬衫', 'APPAREL', 7000, 0, 'DELIVERED', DATE '2026-12-04', DATE '2026-12-12', FALSE, FALSE, TRUE, '上海市徐汇区漕溪北路55号', 'SF202612120011', '已签收'),
-    ('ORD-A-012', 'SHOP_A', 'USR-2012', '连帽冲锋衣', 'APPAREL', 19000, 0, 'PAID', DATE '2026-12-15', NULL, FALSE, FALSE, FALSE, '北京市海淀区中关村大街1号', NULL, NULL),
+    ('ORD-A-012', 'SHOP_A', 'USR-2012', '连帽冲锋衣', 'APPAREL', 25000, 0, 'PAID', DATE '2026-12-15', NULL, FALSE, FALSE, FALSE, '北京市海淀区中关村大街1号', NULL, NULL),
     ('ORD-A-013', 'SHOP_A', 'USR-2013', '保暖打底衫', 'APPAREL', 3800, 0, 'SHIPPED', DATE '2026-12-14', NULL, FALSE, FALSE, FALSE, '广州市越秀区中山五路90号', 'SF202612150013', '运输中'),
     ('ORD-A-014', 'SHOP_A', 'USR-2014', '休闲西装外套', 'APPAREL', 10000, 4000, 'PARTIAL_REFUNDED', DATE '2026-12-01', DATE '2026-12-08', FALSE, FALSE, FALSE, '深圳市福田区福华三路66号', 'SF202612080014', '已签收'),
     ('ORD-A-015', 'SHOP_A', 'USR-2015', '轻薄羽绒马甲', 'APPAREL', 12000, 0, 'REFUND_PENDING', DATE '2026-12-03', DATE '2026-12-09', FALSE, FALSE, FALSE, '南京市秦淮区中山南路77号', 'SF202612090015', '已签收'),
