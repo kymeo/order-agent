@@ -3,6 +3,7 @@ package com.orderagent.mcp.gateway.db;
 import com.orderagent.common.state.OrderStatus;
 
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 
 public record OrderRow(
         String orderId,
@@ -21,5 +22,6 @@ public record OrderRow(
         String shippingAddress,
         String trackingNo,
         String logisticsStatus,
-        long version) {
+        long version,
+        OffsetDateTime updatedAt) {
 }

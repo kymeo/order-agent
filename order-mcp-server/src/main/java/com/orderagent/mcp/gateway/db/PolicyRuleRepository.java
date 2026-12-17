@@ -23,22 +23,25 @@ public class PolicyRuleRepository {
     }
 
     /**
-     * Selects the policy version effective on the ORDER date (never the current date) and converts it
-     * into the deterministic PolicyRuleConfig consumed by PolicyGuard.
+     * Selects the policy version effective on the ORDER date (never the current date).
      */
-    public Optional<PolicyRuleConfig> findConfigEffectiveOn(String shopId, LocalDate orderDate) {
-        List<PolicyRuleConfig> rows = jdbc.query(
-                "SELECT standard_return_days, vip_return_days, hard_max_days, fast_auto_max_cents, "
-                        + "audited_auto_max_cents, non_returnable_categories, opened_non_returnable_categories "
-                        + "FROM shop_policy_rules WHERE shop_id = ? AND effective_date <= ? "
-                        + "AND (expiry_date IS NULL OR expiry_date > ?) ORDER BY effective_date DESC LIMIT 1",
-                this::map,
-                shopId, orderDate, orderDate);
+    public Optional<PolicyRuleView> findEffectiveOn(String shopId, LocalDate orderDate) {
+        List<PolicyRuleView> rows = jdbc.query(
+                "SELECT policy_version, effective_date, expiry_date, standard_return_days, vip_return_days, "
+                        + "hard_max_days, fast_auto_max_cents, audited_auto_max_cents, non_returnable_categories, "
+                        + "opened_non_returnable_categories FROM shop_policy_rules "
+                        + "WHERE shop_id = ? AND effective_date <= ? AND (expiry_date IS NULL OR expiry_date > ?) "
+                        + "ORDER BY effective_date DESC LIMIT 1",
+                this::mapView, shopId, orderDate, orderDate);
         return rows.stream().findFirst();
     }
 
-    private PolicyRuleConfig map(ResultSet rs, int rowNum) throws SQLException {
-        return new PolicyRuleConfig(
+    public Optional<PolicyRuleConfig> findConfigEffectiveOn(String shopId, LocalDate orderDate) {
+        return findEffectiveOn(shopId, orderDate).map(PolicyRuleView::config);
+    }
+
+    private PolicyRuleView mapView(ResultSet rs, int rowNum) throws SQLException {
+        PolicyRuleConfig config = new PolicyRuleConfig(
                 rs.getLong("fast_auto_max_cents"),
                 rs.getLong("audited_auto_max_cents"),
                 rs.getInt("standard_return_days"),
@@ -46,6 +49,11 @@ public class PolicyRuleRepository {
                 rs.getInt("hard_max_days"),
                 readTextArray(rs, "non_returnable_categories"),
                 readTextArray(rs, "opened_non_returnable_categories"));
+        return new PolicyRuleView(
+                rs.getString("policy_version"),
+                rs.getObject("effective_date", LocalDate.class),
+                rs.getObject("expiry_date", LocalDate.class),
+                config);
     }
 
     private Set<String> readTextArray(ResultSet rs, String column) throws SQLException {

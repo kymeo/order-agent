@@ -7,6 +7,7 @@ import org.springframework.stereotype.Repository;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -15,7 +16,7 @@ public class OrderRepository {
 
     private static final String COLUMNS = "order_id, shop_id, user_id, item_name, category, paid_amount_cents, "
             + "refunded_amount_cents, status, order_date, delivered_date, vip_member, high_risk_flag, opened_package, "
-            + "shipping_address, tracking_no, logistics_status, version";
+            + "shipping_address, tracking_no, logistics_status, version, updated_at";
 
     private final JdbcTemplate jdbc;
 
@@ -26,6 +27,11 @@ public class OrderRepository {
     public Optional<OrderRow> findById(String orderId) {
         List<OrderRow> rows = jdbc.query("SELECT " + COLUMNS + " FROM orders WHERE order_id = ?", this::map, orderId);
         return rows.stream().findFirst();
+    }
+
+    public List<OrderRow> findByUserId(String userId) {
+        return jdbc.query("SELECT " + COLUMNS + " FROM orders WHERE user_id = ? ORDER BY order_date DESC, order_id",
+                this::map, userId);
     }
 
     public Optional<OrderRow> findByIdForUpdate(String orderId) {
@@ -78,6 +84,7 @@ public class OrderRepository {
                 rs.getString("shipping_address"),
                 rs.getString("tracking_no"),
                 rs.getString("logistics_status"),
-                rs.getLong("version"));
+                rs.getLong("version"),
+                rs.getObject("updated_at", OffsetDateTime.class));
     }
 }
