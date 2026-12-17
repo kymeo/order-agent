@@ -115,8 +115,8 @@ public class McpOrderToolGateway implements OrderToolGateway {
         ToolCallback callback = callback(toolName);
         try {
             String response = callback.call(objectMapper.writeValueAsString(args));
-            return objectMapper.readValue(response, McpToolResult.class);
-        } catch (JsonProcessingException error) {
+            return McpToolResultParser.parse(objectMapper, response);
+        } catch (JsonProcessingException | IllegalArgumentException error) {
             throw new IllegalStateException("Failed to (de)serialize MCP tool call " + toolName, error);
         }
     }

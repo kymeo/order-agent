@@ -29,6 +29,7 @@ public class FakeOrderToolGateway implements OrderToolGateway {
     public final List<Map<String, Object>> submittedRefunds = new CopyOnWriteArrayList<>();
     public final List<Map<String, Object>> createdApprovals = new CopyOnWriteArrayList<>();
     public final List<Map<String, Object>> cancelledReservations = new CopyOnWriteArrayList<>();
+    private final Map<String, String> reservedPrevStatus = new ConcurrentHashMap<>();
     private final AtomicInteger sequence = new AtomicInteger();
     private final JdbcTemplate jdbc;
     private volatile CountDownLatch evaluateGate;
@@ -47,10 +48,30 @@ public class FakeOrderToolGateway implements OrderToolGateway {
         submittedRefunds.clear();
         createdApprovals.clear();
         cancelledReservations.clear();
+        reservedPrevStatus.clear();
         sequence.set(0);
         evaluateGate = null;
         evaluateEntered = null;
         seedOrders();
+    }
+
+    /**
+     * Mimics Jackson's array encoding of java.time.LocalDate over MCP JSON: [2026, 12, 5].
+     */
+    public void useArrayDates(boolean enabled) {
+        if (!enabled) {
+            seedOrders();
+            return;
+        }
+        for (Map<String, Object> order : orders.values()) {
+            for (String key : List.of("orderDate", "deliveredDate")) {
+                Object value = order.get(key);
+                if (value instanceof String text) {
+                    LocalDate date = LocalDate.parse(text);
+                    order.put(key, List.of(date.getYear(), date.getMonthValue(), date.getDayOfMonth()));
+                }
+            }
+        }
     }
 
     public void blockNextEvaluate(CountDownLatch gate, CountDownLatch entered) {
@@ -66,6 +87,8 @@ public class FakeOrderToolGateway implements OrderToolGateway {
                 "2026-11-30", "2026-12-13"));
         orders.put("ORD-C-005", order("ORD-C-005", "SHOP_C", "USR-4005", "INTIMATE_APPAREL", 5200, 0, "DELIVERED",
                 "2026-09-10", "2026-09-12"));
+        orders.put("ORD-B-008", order("ORD-B-008", "SHOP_B", "USR-3008", "ELECTRONICS", 35900, 0, "DELIVERED",
+                "2026-12-05", "2026-12-14"));
     }
 
     private Map<String, Object> order(String orderId, String shopId, String userId, String category,
@@ -127,9 +150,8 @@ public class FakeOrderToolGateway implements OrderToolGateway {
                     Map.of(), false);
         }
         String shopId = (String) order.get("shopId");
-        LocalDate orderDate = LocalDate.parse((String) order.get("orderDate"));
-        LocalDate deliveredDate = order.get("deliveredDate") == null ? null
-                : LocalDate.parse((String) order.get("deliveredDate"));
+        LocalDate orderDate = toDate(order.get("orderDate"));
+        LocalDate deliveredDate = order.get("deliveredDate") == null ? null : toDate(order.get("deliveredDate"));
         LocalDate evaluation = evaluationDate == null ? LocalDate.of(2026, 12, 16) : LocalDate.parse(evaluationDate);
         PolicyRuleConfig config = configFor(shopId, orderDate);
         PolicyGuardResult guard = new PolicyGuard(config).evaluateRefund(new RefundProposal(
@@ -191,6 +213,11 @@ public class FakeOrderToolGateway implements OrderToolGateway {
         createdApprovals.add(call);
         int id = sequence.incrementAndGet();
         String approvalId = String.format("AP-FAKE-%04d", id);
+        Map<String, Object> reservedOrder = orders.get(orderId);
+        if (reservedOrder != null) {
+            reservedPrevStatus.putIfAbsent(orderId, String.valueOf(reservedOrder.get("status")));
+            reservedOrder.put("status", "REFUND_PENDING");
+        }
         if (jdbc != null) {
             Map<String, Object> order = orders.get(orderId);
             String shopId = order == null ? "SHOP_A" : String.valueOf(order.get("shopId"));
@@ -218,6 +245,13 @@ public class FakeOrderToolGateway implements OrderToolGateway {
         call.put("order_id", orderId);
         call.put("approval_id", approvalId);
         cancelledReservations.add(call);
+        Map<String, Object> order = orders.get(orderId);
+        if (order != null) {
+            String prev = reservedPrevStatus.remove(orderId);
+            if (prev != null) {
+                order.put("status", prev);
+            }
+        }
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("approval_id", approvalId);
         data.put("order_id", orderId);
@@ -238,6 +272,14 @@ public class FakeOrderToolGateway implements OrderToolGateway {
                                                 String summary) {
         return new McpToolResult(true, "op-fake-ticket", "CREATED", null, "ok",
                 Map.of("ticket_id", ticketId, "order_id", orderId, "status", "OPEN"), false);
+    }
+
+    private LocalDate toDate(Object value) {
+        if (value instanceof List<?> parts && parts.size() == 3) {
+            return LocalDate.of(((Number) parts.get(0)).intValue(), ((Number) parts.get(1)).intValue(),
+                    ((Number) parts.get(2)).intValue());
+        }
+        return LocalDate.parse(String.valueOf(value));
     }
 
     private String policyVersionFor(String shopId, LocalDate orderDate) {

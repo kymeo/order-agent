@@ -23,6 +23,7 @@ import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -77,7 +78,7 @@ public class OrderAgentWorkflow {
 
             stateGraph.addEdge(StateGraph.START, "analyze");
             stateGraph.addConditionalEdges("analyze", AsyncEdgeAction.edge_async(this::routeAfterAnalyze),
-                    Map.of("continue", "retrieve_policy", "finalize", "finalize"));
+                    Map.of("continue", "retrieve_policy", "submit", "submit_refund", "finalize", "finalize"));
             stateGraph.addConditionalEdges("retrieve_policy", AsyncEdgeAction.edge_async(this::routeAfterRetrieve),
                     Map.of("evaluate", "evaluate_policy", "finalize", "finalize"));
             stateGraph.addConditionalEdges("evaluate_policy", AsyncEdgeAction.edge_async(this::routeAfterEvaluate),
@@ -131,7 +132,8 @@ public class OrderAgentWorkflow {
             }
             orderData = orderResult.data();
             shopId = firstNonBlank(orderData, "shopId", "shop_id");
-            orderDate = firstNonBlank(orderData, "orderDate", "order_date");
+            LocalDate parsedOrderDate = dateValue(orderData, "orderDate", "order_date");
+            orderDate = parsedOrderDate == null ? "" : parsedOrderDate.toString();
         }
 
         AgentLlmClient.Proposal proposal = llm.analyze(context.message(), summarize(orderData));
@@ -163,8 +165,24 @@ public class OrderAgentWorkflow {
         updates.put("shopId", shopId);
         updates.put("orderDate", orderDate);
         updates.put("orderData", orderData);
-        updates.put("route", "continue");
-        context.emit("node", "analyze", null, Map.of("phase", "exit", "intent", intent));
+        boolean resumeWithApproval = context.resume()
+                && context.approvalId() != null && !context.approvalId().isBlank()
+                && "REFUND".equals(intent);
+        if (resumeWithApproval) {
+            // The reservation already moved the order to REFUND_PENDING; re-evaluating would fail the
+            // state guard. The supervisor approval is authoritative and submit_refund re-verifies it.
+            long resumeAmount = context.approvalAmountCents() != null
+                    ? context.approvalAmountCents() : (amount == null ? 0L : amount);
+            updates.put("approvalId", context.approvalId());
+            updates.put("approvedAmountCents", resumeAmount);
+            updates.put("decision", "APPROVED");
+            updates.put("route", "submit");
+        } else {
+            updates.put("route", "continue");
+        }
+        context.emit("node", "analyze", null, resumeWithApproval
+                ? Map.of("phase", "exit", "intent", intent, "resumed", true)
+                : Map.of("phase", "exit", "intent", intent));
         return updates;
     }
 
@@ -423,7 +441,11 @@ public class OrderAgentWorkflow {
     }
 
     private String routeAfterAnalyze(OverAllState state) {
-        return "finalize".equals(str(state, "route")) ? "finalize" : "continue";
+        String route = str(state, "route");
+        if ("submit".equals(route)) {
+            return "submit";
+        }
+        return "finalize".equals(route) ? "finalize" : "continue";
     }
 
     private String routeAfterRetrieve(OverAllState state) {
@@ -498,7 +520,7 @@ public class OrderAgentWorkflow {
                 + ", paidAmountCents=" + number(orderData, "paidAmountCents", "paid_amount_cents")
                 + ", refundedAmountCents=" + number(orderData, "refundedAmountCents", "refunded_amount_cents")
                 + ", status=" + firstNonBlank(orderData, "status", "order_status")
-                + ", orderDate=" + firstNonBlank(orderData, "orderDate", "order_date");
+                + ", orderDate=" + dateValue(orderData, "orderDate", "order_date");
     }
 
     private String firstNonBlank(Map<String, Object> map, String... keys) {
@@ -519,6 +541,51 @@ public class OrderAgentWorkflow {
             }
         }
         return 0L;
+    }
+
+    /**
+     * Order dates travel through MCP JSON either as ISO strings or as [year, month, day] arrays
+     * (Jackson array form for java.time types), so accept both.
+     */
+    private LocalDate dateValue(Map<String, Object> map, String... keys) {
+        for (String key : keys) {
+            Object value = map.get(key);
+            if (value == null) {
+                continue;
+            }
+            if (value instanceof List<?> parts && parts.size() == 3) {
+                try {
+                    return LocalDate.of(intPart(parts.get(0)), intPart(parts.get(1)), intPart(parts.get(2)));
+                } catch (RuntimeException ignored) {
+                    // fall through to text parsing
+                }
+            }
+            String text = String.valueOf(value).trim();
+            if (text.isEmpty() || "null".equals(text)) {
+                continue;
+            }
+            try {
+                return LocalDate.parse(text);
+            } catch (DateTimeParseException ignored) {
+                String[] parts = text.replaceAll("[\\[\\]\\s]", "").split(",");
+                if (parts.length == 3) {
+                    try {
+                        return LocalDate.of(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
+                                Integer.parseInt(parts[2]));
+                    } catch (RuntimeException ignoredAgain) {
+                        // try next key
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private int intPart(Object value) {
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        return Integer.parseInt(String.valueOf(value).trim());
     }
 
     private String yuan(long cents) {

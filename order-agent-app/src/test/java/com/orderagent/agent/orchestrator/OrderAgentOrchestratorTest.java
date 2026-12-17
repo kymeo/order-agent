@@ -277,6 +277,19 @@ class OrderAgentOrchestratorTest {
     }
 
     @Test
+    void acceptsArrayEncodedOrderDatesFromMcpJson() {
+        gateway.useArrayDates(true);
+
+        AgentRunResult result = orchestrator.runSync(new AgentChatRequest(
+                null, "TK-A-001", "USR-2001", "ORD-A-001", "申请退款 50 元，尺码不合适", "graph"));
+
+        assertThat(result.status()).isEqualTo("COMPLETED");
+        assertThat(result.events().stream().map(AgentStreamEvent::type)).contains("citation");
+        assertThat(result.finalAnswer()).containsPattern("\\[A-2026Q4-[A-Z]+-01\\]");
+        assertThat(gateway.submittedRefunds).hasSize(1);
+    }
+
+    @Test
     void piiIsMaskedInEventsAndPersistedState() throws Exception {
         AgentRunResult result = orchestrator.runSync(new AgentChatRequest(
                 null, "TK-A-001", "USR-2001", "ORD-A-001",

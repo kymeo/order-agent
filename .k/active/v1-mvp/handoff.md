@@ -1,21 +1,21 @@
 # v1-mvp 交接单（handoff）
 
 ## 1. 阶段与目标
-- 契约：`.k/active/v1-mvp/plan.md`、`docs/CONTRACTS.md`；分支 `main`；本地 HEAD `1dda6b1`；本轮已提交切片 4，待连接器推送远端（基线远端 `257dea8`）。
-- 已完成：切片 1；2a schema+种子；2b 写网关 5 工具；2d 回调闭环；2c 读工具 5 个 + 10 工具 MCP 暴露 + REST `/api/refunds`/`/api/admin/*`/`/api/admin/demo/reset` + CORS；3a 混合 RAG；**4 StateGraph + PG Checkpoint + HITL 审批改额/拒绝/取消 + SSE 事件流与断连取消 + PII 脱敏 + `/api/chat/stream`、`/api/agent/run`、`/api/threads/*`、`/api/approvals/*`、`/api/config`**。
+- 契约：`.k/active/v1-mvp/plan.md`、`docs/CONTRACTS.md`；分支 `main`；本地 HEAD 见 `git log`（本轮 628cbd0 后端修复 + a7cf637 三栏 UI + 本条 docs）；远端基线 `7b779c5`。
+- 已完成：切片 1、2a–2d、3a、4（StateGraph/Checkpoint/HITL/SSE）；**切片 5 三栏 UI**（`static/{index.html,styles.css,app.js}`，三剧本 fast/hitl/deny、运行轨迹、审批改额/拒绝 + 账本 tab）已实现并 Playwright 真机验证。
 
 ## 2. 工作区与卫生状态
-- 工作区干净；`.env`（LLM_API_KEY、LLM_CHAT_MODEL=DeepSeek-Flash，已 gitignore）绝不提交；无绝对路径/密钥入库。
-- 沙箱 PG 16.4 + pgvector 0.8.0，Redis 7.4.2（见 ops.log）；真实部署用 docker `pgvector/pgvector:pg16`。
+- 工作区干净；`.env`（LLM_API_KEY）绝不提交；无绝对路径/密钥入库；`kmode scan --root . --compact` exit 0；`node --check app.js` 通过。
+- 沙箱 PG 16.4 + pgvector 0.8.0、Redis 7.4.2；本地演示 java 进程必须停掉再跑 mvn test（否则占满 PG 连接）。
 
 ## 3. 验证现状
-- `mvn -B test`：BUILD SUCCESS；order-common 9/9 + order-mcp-server 35/35 + order-agent-app 23/23 = **67/67**（真实 PG/Redis/embo-01）；`kmode scan --root . --compact` exit 0。
-- 切片 4 关键点：graph state 只放 JSON 可序列化值（`threadId` 查活跃上下文，别把 Spring Bean 塞 state）；只读 `evaluate_refund_policy` 不发 `tool_call`（写工具才发）；REST JSON 接口声明 `produces=application/json` 且阻塞调用切 boundedElastic；`FakeOrderToolGateway` 需写 `approval_tasks` 供 ApprovalService 查询，测试类 `@AfterEach` 删夹具表避免共用测试库跨模块 Flyway 撞表。
-- BUG：若 PG 重启报 `server did not start in time`，看 pg.log——崩溃恢复 redo 可能超 pg_ctl 等待，进程其实已起。
+- 本轮定向测试全绿：`StaticUiTest` 2/2、`McpToolResultParserTest` 6/6、`OrderAgentOrchestratorTest` 9/9（含数组日期用例）、`AgentRestControllerTest` 3/3。
+- 全量 `mvn -B test` 本轮因额度中断（跑到 order-mcp-server `RefundCallbackFlowTest` 5/5 通过、`BizSchemaMigrationTest` 7/7 通过后停止）；切片 4 基线 67/67。**下窗先补全量复跑**。
+- 本轮修掉的隐患：`McpToolResultParser` 解包 Spring AI MCP content 数组；审批续跑从 `analyze` 直跳 `submit_refund`（`routeAfterAnalyze` 加 `submit` 分支，新边 `analyze -> submit_refund`）；MCP JSON `LocalDate` 数组形态（`dateValue`）；`PolicyBootstrapRunner` 启动 ingest 政策语料；`FakeOrderToolGateway` 对齐预占/恢复语义 + `ORD-B-008`。
+- 真机验证脚本 `/workspace/.local-runtime/ui_probe.py`（fast 印章“秒退通过”、citations 5；hitl 待审批→改额 150.00 后“已批准退款”、ledger 3 行；deny 拒退）。
 
 ## 4. 未决点与阻塞
-- 待推进：切片 5 三栏 UI（对话+图节点/引用/MCP 追踪/账本+HITL 审批面板）；切片 6 eval 4 组评测与 README/面试文档；切片 4 的 Advisors 治理（PII/步数/Token/耗时）当前在 `AgentRunContext` 实现，未包 Spring AI `Advisor` 对象，待确认是否要补。
-- 评测若走真实 LLM：`order-agent.llm.mode=real`（`OpenAiAgentLlmClient`），`auto` 失败降级 offline-rule。
+- 待推进：全量测试复跑确认全绿；切片 6 eval 4 组评测、README、`docs/INTERVIEW_GUIDE.md`、`.k/lore/`；Advisors 治理是否补 Spring AI `Advisor` 对象待确认。
 
 ## 5. 下一窗首条动作
-- 确认 PG/Redis 存活；把本轮切片 4 + handoff 提交用 GitHub 连接器推远端 `main`（先核远端 SHA 与文件 blob SHA）并回读；然后开切片 5 三栏 UI 红测/实现。
+- 确认 PG/Redis 存活 → 后台全量 `mvn -B test` 写日志确认全绿 → 开切片 6。

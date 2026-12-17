@@ -137,7 +137,7 @@ class AgentRestControllerTest {
 
         // Second HITL thread rejected: reservation cancelled, approval rejected.
         Map<String, Object> run2 = postJsonMap("/api/agent/run",
-                "{\"ticketId\":\"TK-A-004\",\"userId\":\"USR-2004\",\"orderId\":\"ORD-A-004\","
+                "{\"ticketId\":\"TK-B-008\",\"userId\":\"USR-3008\",\"orderId\":\"ORD-B-008\","
                         + "\"message\":\"申请退款 300 元，质量问题\",\"mode\":\"graph\"}");
         String approvalId2 = extractApprovalId(run2);
         ResponseEntity<Map> reject = postMap("/api/approvals/" + approvalId2 + "/decision",
