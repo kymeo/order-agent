@@ -17,6 +17,7 @@ spring:
     locations: classpath:db/migration/agent
     table: flyway_history_agent
     baseline-on-migrate: true
+    baseline-version: 0
   data:
     redis:
       host: ${REDIS_HOST:localhost}
@@ -50,6 +51,14 @@ order-agent:
     top-k: 5
     rrf-k: 60
     candidate-k: 20
+    embedding:
+      provider: ${RAG_EMBEDDING_PROVIDER:auto}
+      model: ${RAG_EMBEDDING_MODEL:embo-01}
+      base-url: ${LLM_BASE_URL:https://api.minimaxi.com}
+      api-key: ${LLM_API_KEY:}
+      dimension: 1536
+      batch-size: 16
+      timeout-ms: 20000
   hitl:
     fast-auto-max-cents: 5000
     audited-auto-max-cents: 20000

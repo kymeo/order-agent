@@ -18,6 +18,7 @@ spring:
     locations: classpath:db/migration/biz
     table: flyway_history_biz
     baseline-on-migrate: true
+    baseline-version: 0
   data:
     redis:
       host: ${REDIS_HOST:localhost}

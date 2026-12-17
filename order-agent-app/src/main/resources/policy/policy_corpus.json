@@ -1,0 +1,424 @@
+{
+  "chunks": [
+    {
+      "clause_id": "A-2025-WIN-01",
+      "shop_id": "SHOP_A",
+      "policy_version": "A-2025",
+      "effective_date": "2025-01-01",
+      "expiry_date": "2026-10-01",
+      "title": "退货期限（标准 / VIP / 硬上限）",
+      "content": "SHOP_A 服饰店 A-2025 政策：普通会员自签收之日起 7 天内可申请无理由退货；VIP 会员延长至 15 天；任何订单超过 30 天不再受理退货申请（硬上限）。",
+      "is_table": false
+    },
+    {
+      "clause_id": "A-2025-CAT-01",
+      "shop_id": "SHOP_A",
+      "policy_version": "A-2025",
+      "effective_date": "2025-01-01",
+      "expiry_date": "2026-10-01",
+      "title": "不可退类目",
+      "content": "SHOP_A 服饰店 A-2025 政策的不可退类目包括：定制类（CUSTOMIZED）与贴身衣物（INTIMATE_APPAREL）。上述类目无论是否拆封均不支持无理由退货。",
+      "is_table": false
+    },
+    {
+      "clause_id": "A-2025-OPEN-01",
+      "shop_id": "SHOP_A",
+      "policy_version": "A-2025",
+      "effective_date": "2025-01-01",
+      "expiry_date": "2026-10-01",
+      "title": "拆封退货规则",
+      "content": "SHOP_A 服饰店 A-2025 政策没有拆封后不可退的类目；已拆封商品仍按退货期限受理，商品存在质量问题不受拆封状态影响。",
+      "is_table": false
+    },
+    {
+      "clause_id": "A-2025-AMT-01",
+      "shop_id": "SHOP_A",
+      "policy_version": "A-2025",
+      "effective_date": "2025-01-01",
+      "expiry_date": "2026-10-01",
+      "title": "退款金额分档",
+      "content": "SHOP_A 服饰店 全店统一金额分档：单笔退款不超过 50.00 元（5000 分）且规则合规可秒退；50.01 元至 200.00 元（5001 至 20000 分）进入审计自动退款；超过 200.00 元（20000 分）必须转人工主管审批（HITL）。",
+      "is_table": false
+    },
+    {
+      "clause_id": "A-2025-HITL-01",
+      "shop_id": "SHOP_A",
+      "policy_version": "A-2025",
+      "effective_date": "2025-01-01",
+      "expiry_date": "2026-10-01",
+      "title": "人工审批（HITL）触发条件",
+      "content": "以下情形必须转人工主管审批：超过标准退货期限但在 30 天硬上限以内且理由合理的申请、高风险标记订单、以及单笔退款金额超过 200.00 元的申请；主管可以批准、修改退款金额或拒绝。",
+      "is_table": false
+    },
+    {
+      "clause_id": "A-2025-FLOW-01",
+      "shop_id": "SHOP_A",
+      "policy_version": "A-2025",
+      "effective_date": "2025-01-01",
+      "expiry_date": "2026-10-01",
+      "title": "退款流程与到账",
+      "content": "退款审核通过后原路退回付款账户，按支付流水幂等入账，预计 1 至 3 个工作日到账；同一订单重复提交按 operation_id 去重，不会重复扣款。",
+      "is_table": false
+    },
+    {
+      "clause_id": "A-2025-TABLE-01",
+      "shop_id": "SHOP_A",
+      "policy_version": "A-2025",
+      "effective_date": "2025-01-01",
+      "expiry_date": "2026-10-01",
+      "title": "政策速查表",
+      "content": "A-2025 速查：生效日期 2025-01-01 至 2026-10-01；标准退货 7 天 / VIP 15 天 / 硬上限 30 天；不可退类目 定制类（CUSTOMIZED）与贴身衣物（INTIMATE_APPAREL）；拆封后不可退类目 无；金额分档：不超过 5000 分秒退，5001 至 20000 分审计自动退，超过 20000 分人工审批。",
+      "is_table": true
+    },
+    {
+      "clause_id": "A-2026Q4-WIN-01",
+      "shop_id": "SHOP_A",
+      "policy_version": "A-2026Q4",
+      "effective_date": "2026-10-01",
+      "expiry_date": null,
+      "title": "退货期限（标准 / VIP / 硬上限）",
+      "content": "SHOP_A 服饰店 A-2026Q4 政策：普通会员自签收之日起 15 天内可申请无理由退货；VIP 会员延长至 30 天；任何订单超过 45 天不再受理退货申请（硬上限）。",
+      "is_table": false
+    },
+    {
+      "clause_id": "A-2026Q4-CAT-01",
+      "shop_id": "SHOP_A",
+      "policy_version": "A-2026Q4",
+      "effective_date": "2026-10-01",
+      "expiry_date": null,
+      "title": "不可退类目",
+      "content": "SHOP_A 服饰店 A-2026Q4 政策的不可退类目包括：定制类（CUSTOMIZED）与贴身衣物（INTIMATE_APPAREL）。上述类目无论是否拆封均不支持无理由退货。",
+      "is_table": false
+    },
+    {
+      "clause_id": "A-2026Q4-OPEN-01",
+      "shop_id": "SHOP_A",
+      "policy_version": "A-2026Q4",
+      "effective_date": "2026-10-01",
+      "expiry_date": null,
+      "title": "拆封退货规则",
+      "content": "SHOP_A 服饰店 A-2026Q4 政策没有拆封后不可退的类目；已拆封商品仍按退货期限受理，商品存在质量问题不受拆封状态影响。",
+      "is_table": false
+    },
+    {
+      "clause_id": "A-2026Q4-AMT-01",
+      "shop_id": "SHOP_A",
+      "policy_version": "A-2026Q4",
+      "effective_date": "2026-10-01",
+      "expiry_date": null,
+      "title": "退款金额分档",
+      "content": "SHOP_A 服饰店 全店统一金额分档：单笔退款不超过 50.00 元（5000 分）且规则合规可秒退；50.01 元至 200.00 元（5001 至 20000 分）进入审计自动退款；超过 200.00 元（20000 分）必须转人工主管审批（HITL）。",
+      "is_table": false
+    },
+    {
+      "clause_id": "A-2026Q4-HITL-01",
+      "shop_id": "SHOP_A",
+      "policy_version": "A-2026Q4",
+      "effective_date": "2026-10-01",
+      "expiry_date": null,
+      "title": "人工审批（HITL）触发条件",
+      "content": "以下情形必须转人工主管审批：超过标准退货期限但在 45 天硬上限以内且理由合理的申请、高风险标记订单、以及单笔退款金额超过 200.00 元的申请；主管可以批准、修改退款金额或拒绝。",
+      "is_table": false
+    },
+    {
+      "clause_id": "A-2026Q4-FLOW-01",
+      "shop_id": "SHOP_A",
+      "policy_version": "A-2026Q4",
+      "effective_date": "2026-10-01",
+      "expiry_date": null,
+      "title": "退款流程与到账",
+      "content": "退款审核通过后原路退回付款账户，按支付流水幂等入账，预计 1 至 3 个工作日到账；同一订单重复提交按 operation_id 去重，不会重复扣款。",
+      "is_table": false
+    },
+    {
+      "clause_id": "A-2026Q4-TABLE-01",
+      "shop_id": "SHOP_A",
+      "policy_version": "A-2026Q4",
+      "effective_date": "2026-10-01",
+      "expiry_date": null,
+      "title": "政策速查表",
+      "content": "A-2026Q4 速查：生效日期 2026-10-01 至 长期有效；标准退货 15 天 / VIP 30 天 / 硬上限 45 天；不可退类目 定制类（CUSTOMIZED）与贴身衣物（INTIMATE_APPAREL）；拆封后不可退类目 无；金额分档：不超过 5000 分秒退，5001 至 20000 分审计自动退，超过 20000 分人工审批。",
+      "is_table": true
+    },
+    {
+      "clause_id": "B-2025-WIN-01",
+      "shop_id": "SHOP_B",
+      "policy_version": "B-2025",
+      "effective_date": "2025-01-01",
+      "expiry_date": "2026-07-01",
+      "title": "退货期限（标准 / VIP / 硬上限）",
+      "content": "SHOP_B 数码店 B-2025 政策：普通会员自签收之日起 7 天内可申请无理由退货；VIP 会员延长至 15 天；任何订单超过 30 天不再受理退货申请（硬上限）。",
+      "is_table": false
+    },
+    {
+      "clause_id": "B-2025-CAT-01",
+      "shop_id": "SHOP_B",
+      "policy_version": "B-2025",
+      "effective_date": "2025-01-01",
+      "expiry_date": "2026-07-01",
+      "title": "不可退类目",
+      "content": "SHOP_B 数码店 B-2025 政策的不可退类目包括：虚拟数字商品（VIRTUAL_DIGITAL）与定制类（CUSTOMIZED）。上述类目无论是否拆封均不支持无理由退货。",
+      "is_table": false
+    },
+    {
+      "clause_id": "B-2025-OPEN-01",
+      "shop_id": "SHOP_B",
+      "policy_version": "B-2025",
+      "effective_date": "2025-01-01",
+      "expiry_date": "2026-07-01",
+      "title": "拆封退货规则",
+      "content": "SHOP_B 数码店 B-2025 政策没有拆封后不可退的类目；已拆封商品仍按退货期限受理，商品存在质量问题不受拆封状态影响。",
+      "is_table": false
+    },
+    {
+      "clause_id": "B-2025-AMT-01",
+      "shop_id": "SHOP_B",
+      "policy_version": "B-2025",
+      "effective_date": "2025-01-01",
+      "expiry_date": "2026-07-01",
+      "title": "退款金额分档",
+      "content": "SHOP_B 数码店 全店统一金额分档：单笔退款不超过 50.00 元（5000 分）且规则合规可秒退；50.01 元至 200.00 元（5001 至 20000 分）进入审计自动退款；超过 200.00 元（20000 分）必须转人工主管审批（HITL）。",
+      "is_table": false
+    },
+    {
+      "clause_id": "B-2025-HITL-01",
+      "shop_id": "SHOP_B",
+      "policy_version": "B-2025",
+      "effective_date": "2025-01-01",
+      "expiry_date": "2026-07-01",
+      "title": "人工审批（HITL）触发条件",
+      "content": "以下情形必须转人工主管审批：超过标准退货期限但在 30 天硬上限以内且理由合理的申请、高风险标记订单、以及单笔退款金额超过 200.00 元的申请；主管可以批准、修改退款金额或拒绝。",
+      "is_table": false
+    },
+    {
+      "clause_id": "B-2025-FLOW-01",
+      "shop_id": "SHOP_B",
+      "policy_version": "B-2025",
+      "effective_date": "2025-01-01",
+      "expiry_date": "2026-07-01",
+      "title": "退款流程与到账",
+      "content": "退款审核通过后原路退回付款账户，按支付流水幂等入账，预计 1 至 3 个工作日到账；同一订单重复提交按 operation_id 去重，不会重复扣款。",
+      "is_table": false
+    },
+    {
+      "clause_id": "B-2025-TABLE-01",
+      "shop_id": "SHOP_B",
+      "policy_version": "B-2025",
+      "effective_date": "2025-01-01",
+      "expiry_date": "2026-07-01",
+      "title": "政策速查表",
+      "content": "B-2025 速查：生效日期 2025-01-01 至 2026-07-01；标准退货 7 天 / VIP 15 天 / 硬上限 30 天；不可退类目 虚拟数字商品（VIRTUAL_DIGITAL）与定制类（CUSTOMIZED）；拆封后不可退类目 无；金额分档：不超过 5000 分秒退，5001 至 20000 分审计自动退，超过 20000 分人工审批。",
+      "is_table": true
+    },
+    {
+      "clause_id": "B-2026H2-WIN-01",
+      "shop_id": "SHOP_B",
+      "policy_version": "B-2026H2",
+      "effective_date": "2026-07-01",
+      "expiry_date": null,
+      "title": "退货期限（标准 / VIP / 硬上限）",
+      "content": "SHOP_B 数码店 B-2026H2 政策：普通会员自签收之日起 7 天内可申请无理由退货；VIP 会员延长至 15 天；任何订单超过 30 天不再受理退货申请（硬上限）。",
+      "is_table": false
+    },
+    {
+      "clause_id": "B-2026H2-CAT-01",
+      "shop_id": "SHOP_B",
+      "policy_version": "B-2026H2",
+      "effective_date": "2026-07-01",
+      "expiry_date": null,
+      "title": "不可退类目",
+      "content": "SHOP_B 数码店 B-2026H2 政策的不可退类目包括：虚拟数字商品（VIRTUAL_DIGITAL）、定制类（CUSTOMIZED）与礼品卡（GIFT_CARD）。上述类目无论是否拆封均不支持无理由退货。",
+      "is_table": false
+    },
+    {
+      "clause_id": "B-2026H2-OPEN-01",
+      "shop_id": "SHOP_B",
+      "policy_version": "B-2026H2",
+      "effective_date": "2026-07-01",
+      "expiry_date": null,
+      "title": "拆封退货规则",
+      "content": "SHOP_B 数码店 B-2026H2 政策：软件类（SOFTWARE）商品拆封后不可退；未拆封商品仍按正常退货期限受理，商品存在质量问题不受拆封限制。",
+      "is_table": false
+    },
+    {
+      "clause_id": "B-2026H2-AMT-01",
+      "shop_id": "SHOP_B",
+      "policy_version": "B-2026H2",
+      "effective_date": "2026-07-01",
+      "expiry_date": null,
+      "title": "退款金额分档",
+      "content": "SHOP_B 数码店 全店统一金额分档：单笔退款不超过 50.00 元（5000 分）且规则合规可秒退；50.01 元至 200.00 元（5001 至 20000 分）进入审计自动退款；超过 200.00 元（20000 分）必须转人工主管审批（HITL）。",
+      "is_table": false
+    },
+    {
+      "clause_id": "B-2026H2-HITL-01",
+      "shop_id": "SHOP_B",
+      "policy_version": "B-2026H2",
+      "effective_date": "2026-07-01",
+      "expiry_date": null,
+      "title": "人工审批（HITL）触发条件",
+      "content": "以下情形必须转人工主管审批：超过标准退货期限但在 30 天硬上限以内且理由合理的申请、高风险标记订单、以及单笔退款金额超过 200.00 元的申请；主管可以批准、修改退款金额或拒绝。",
+      "is_table": false
+    },
+    {
+      "clause_id": "B-2026H2-FLOW-01",
+      "shop_id": "SHOP_B",
+      "policy_version": "B-2026H2",
+      "effective_date": "2026-07-01",
+      "expiry_date": null,
+      "title": "退款流程与到账",
+      "content": "退款审核通过后原路退回付款账户，按支付流水幂等入账，预计 1 至 3 个工作日到账；同一订单重复提交按 operation_id 去重，不会重复扣款。",
+      "is_table": false
+    },
+    {
+      "clause_id": "B-2026H2-TABLE-01",
+      "shop_id": "SHOP_B",
+      "policy_version": "B-2026H2",
+      "effective_date": "2026-07-01",
+      "expiry_date": null,
+      "title": "政策速查表",
+      "content": "B-2026H2 速查：生效日期 2026-07-01 至 长期有效；标准退货 7 天 / VIP 15 天 / 硬上限 30 天；不可退类目 虚拟数字商品（VIRTUAL_DIGITAL）、定制类（CUSTOMIZED）与礼品卡（GIFT_CARD）；拆封后不可退类目 软件类（SOFTWARE）商品；金额分档：不超过 5000 分秒退，5001 至 20000 分审计自动退，超过 20000 分人工审批。",
+      "is_table": true
+    },
+    {
+      "clause_id": "C-2025-WIN-01",
+      "shop_id": "SHOP_C",
+      "policy_version": "C-2025",
+      "effective_date": "2025-01-01",
+      "expiry_date": "2026-09-01",
+      "title": "退货期限（标准 / VIP / 硬上限）",
+      "content": "SHOP_C 美妆生鲜店 C-2025 政策：普通会员自签收之日起 7 天内可申请无理由退货；VIP 会员延长至 15 天；任何订单超过 30 天不再受理退货申请（硬上限）。",
+      "is_table": false
+    },
+    {
+      "clause_id": "C-2025-CAT-01",
+      "shop_id": "SHOP_C",
+      "policy_version": "C-2025",
+      "effective_date": "2025-01-01",
+      "expiry_date": "2026-09-01",
+      "title": "不可退类目",
+      "content": "SHOP_C 美妆生鲜店 C-2025 政策的不可退类目包括：生鲜食品（FRESH_FOOD）。上述类目无论是否拆封均不支持无理由退货。",
+      "is_table": false
+    },
+    {
+      "clause_id": "C-2025-OPEN-01",
+      "shop_id": "SHOP_C",
+      "policy_version": "C-2025",
+      "effective_date": "2025-01-01",
+      "expiry_date": "2026-09-01",
+      "title": "拆封退货规则",
+      "content": "SHOP_C 美妆生鲜店 C-2025 政策：化妆品（COSMETICS）与个人护理类（PERSONAL_CARE）商品拆封后不可退；未拆封商品仍按正常退货期限受理，商品存在质量问题不受拆封限制。",
+      "is_table": false
+    },
+    {
+      "clause_id": "C-2025-AMT-01",
+      "shop_id": "SHOP_C",
+      "policy_version": "C-2025",
+      "effective_date": "2025-01-01",
+      "expiry_date": "2026-09-01",
+      "title": "退款金额分档",
+      "content": "SHOP_C 美妆生鲜店 全店统一金额分档：单笔退款不超过 50.00 元（5000 分）且规则合规可秒退；50.01 元至 200.00 元（5001 至 20000 分）进入审计自动退款；超过 200.00 元（20000 分）必须转人工主管审批（HITL）。",
+      "is_table": false
+    },
+    {
+      "clause_id": "C-2025-HITL-01",
+      "shop_id": "SHOP_C",
+      "policy_version": "C-2025",
+      "effective_date": "2025-01-01",
+      "expiry_date": "2026-09-01",
+      "title": "人工审批（HITL）触发条件",
+      "content": "以下情形必须转人工主管审批：超过标准退货期限但在 30 天硬上限以内且理由合理的申请、高风险标记订单、以及单笔退款金额超过 200.00 元的申请；主管可以批准、修改退款金额或拒绝。",
+      "is_table": false
+    },
+    {
+      "clause_id": "C-2025-FLOW-01",
+      "shop_id": "SHOP_C",
+      "policy_version": "C-2025",
+      "effective_date": "2025-01-01",
+      "expiry_date": "2026-09-01",
+      "title": "退款流程与到账",
+      "content": "退款审核通过后原路退回付款账户，按支付流水幂等入账，预计 1 至 3 个工作日到账；同一订单重复提交按 operation_id 去重，不会重复扣款。",
+      "is_table": false
+    },
+    {
+      "clause_id": "C-2025-TABLE-01",
+      "shop_id": "SHOP_C",
+      "policy_version": "C-2025",
+      "effective_date": "2025-01-01",
+      "expiry_date": "2026-09-01",
+      "title": "政策速查表",
+      "content": "C-2025 速查：生效日期 2025-01-01 至 2026-09-01；标准退货 7 天 / VIP 15 天 / 硬上限 30 天；不可退类目 生鲜食品（FRESH_FOOD）；拆封后不可退类目 化妆品（COSMETICS）与个人护理类（PERSONAL_CARE）商品；金额分档：不超过 5000 分秒退，5001 至 20000 分审计自动退，超过 20000 分人工审批。",
+      "is_table": true
+    },
+    {
+      "clause_id": "C-2026Q4-WIN-01",
+      "shop_id": "SHOP_C",
+      "policy_version": "C-2026Q4",
+      "effective_date": "2026-09-01",
+      "expiry_date": null,
+      "title": "退货期限（标准 / VIP / 硬上限）",
+      "content": "SHOP_C 美妆生鲜店 C-2026Q4 政策：普通会员自签收之日起 7 天内可申请无理由退货；VIP 会员延长至 10 天；任何订单超过 20 天不再受理退货申请（硬上限）。",
+      "is_table": false
+    },
+    {
+      "clause_id": "C-2026Q4-CAT-01",
+      "shop_id": "SHOP_C",
+      "policy_version": "C-2026Q4",
+      "effective_date": "2026-09-01",
+      "expiry_date": null,
+      "title": "不可退类目",
+      "content": "SHOP_C 美妆生鲜店 C-2026Q4 政策的不可退类目包括：生鲜食品（FRESH_FOOD）与贴身衣物（INTIMATE_APPAREL）。上述类目无论是否拆封均不支持无理由退货。",
+      "is_table": false
+    },
+    {
+      "clause_id": "C-2026Q4-OPEN-01",
+      "shop_id": "SHOP_C",
+      "policy_version": "C-2026Q4",
+      "effective_date": "2026-09-01",
+      "expiry_date": null,
+      "title": "拆封退货规则",
+      "content": "SHOP_C 美妆生鲜店 C-2026Q4 政策：化妆品（COSMETICS）与个人护理类（PERSONAL_CARE）商品拆封后不可退；未拆封商品仍按正常退货期限受理，商品存在质量问题不受拆封限制。",
+      "is_table": false
+    },
+    {
+      "clause_id": "C-2026Q4-AMT-01",
+      "shop_id": "SHOP_C",
+      "policy_version": "C-2026Q4",
+      "effective_date": "2026-09-01",
+      "expiry_date": null,
+      "title": "退款金额分档",
+      "content": "SHOP_C 美妆生鲜店 全店统一金额分档：单笔退款不超过 50.00 元（5000 分）且规则合规可秒退；50.01 元至 200.00 元（5001 至 20000 分）进入审计自动退款；超过 200.00 元（20000 分）必须转人工主管审批（HITL）。",
+      "is_table": false
+    },
+    {
+      "clause_id": "C-2026Q4-HITL-01",
+      "shop_id": "SHOP_C",
+      "policy_version": "C-2026Q4",
+      "effective_date": "2026-09-01",
+      "expiry_date": null,
+      "title": "人工审批（HITL）触发条件",
+      "content": "以下情形必须转人工主管审批：超过标准退货期限但在 20 天硬上限以内且理由合理的申请、高风险标记订单、以及单笔退款金额超过 200.00 元的申请；主管可以批准、修改退款金额或拒绝。",
+      "is_table": false
+    },
+    {
+      "clause_id": "C-2026Q4-FLOW-01",
+      "shop_id": "SHOP_C",
+      "policy_version": "C-2026Q4",
+      "effective_date": "2026-09-01",
+      "expiry_date": null,
+      "title": "退款流程与到账",
+      "content": "退款审核通过后原路退回付款账户，按支付流水幂等入账，预计 1 至 3 个工作日到账；同一订单重复提交按 operation_id 去重，不会重复扣款。",
+      "is_table": false
+    },
+    {
+      "clause_id": "C-2026Q4-TABLE-01",
+      "shop_id": "SHOP_C",
+      "policy_version": "C-2026Q4",
+      "effective_date": "2026-09-01",
+      "expiry_date": null,
+      "title": "政策速查表",
+      "content": "C-2026Q4 速查：生效日期 2026-09-01 至 长期有效；标准退货 7 天 / VIP 10 天 / 硬上限 20 天；不可退类目 生鲜食品（FRESH_FOOD）与贴身衣物（INTIMATE_APPAREL）；拆封后不可退类目 化妆品（COSMETICS）与个人护理类（PERSONAL_CARE）商品；金额分档：不超过 5000 分秒退，5001 至 20000 分审计自动退，超过 20000 分人工审批。",
+      "is_table": true
+    }
+  ]
+}
