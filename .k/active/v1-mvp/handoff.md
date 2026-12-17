@@ -1,7 +1,7 @@
 # v1-mvp 交接单（handoff）
 
 ## 1. 阶段与目标
-- 契约：`.k/active/v1-mvp/plan.md`、`docs/CONTRACTS.md`；分支 `main`；本地 HEAD `d50d51c`；远端基线回填见下。
+- 契约：`.k/active/v1-mvp/plan.md`、`docs/CONTRACTS.md`；分支 `main`；本地 HEAD `d50d51c`；远端 `main` 已通过连接器同步到回调切片（含本 handoff）。
 - 已完成：切片 1；2a schema+种子；2b 写网关 5 工具（submit_refund / create_approval_task / cancel_refund_reservation / update_shipping_address / create_after_sales_ticket）；2d 回调闭环：submit 提交并解锁后模拟支付渠道 XADD `stream:refund:callback` → 消费器幂等落终态（REFUNDED / PARTIAL_REFUNDED）+ 钱包入账 + 流水 attempts；异常重试指数退避到 `max-attempts` 后写 `refund_callback_dlq` 并 ACK；`@Scheduled` 500ms 轮询（`order-mcp.callback.scheduler-enabled=false` 可关）。
 
 ## 2. 工作区与卫生状态
