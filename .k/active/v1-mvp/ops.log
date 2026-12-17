@@ -1,0 +1,6 @@
+# ops.log — 共享/测试环境造数、配置改动与回滚台账
+# format: YYYY-MM-DD HH:mm | env | target | action | rollback
+
+2026-12-17 20:03 | local-sandbox | /workspace/.local-runtime/pgdata (PG 16.4 on 127.0.0.1:5432; role order_agent; dbs order_agent, order_agent_test) | initdb + start; loopback trust auth | su pguser -c '/workspace/.tools/pg/pg16/bin/pg_ctl -D /workspace/.local-runtime/pgdata stop'
+2026-12-17 20:03 | local-sandbox | /workspace/.local-runtime/redisdata (Redis 7.4.2 on 127.0.0.1:6379) | compiled from source + daemonized | redis-cli -p 6379 shutdown nosave
+2026-12-17 20:03 | local-sandbox | /workspace/.tools (JDK 21.0.5, Maven 3.9.9, PG 16.4 binaries, Redis 7.4.2 binaries) | toolchain kept outside repo (workspace root, not tracked) | rm -rf /workspace/.tools

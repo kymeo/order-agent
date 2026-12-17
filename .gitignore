@@ -26,6 +26,7 @@ frontend/dist/
 pgdata/
 redisdata/
 *.log
+!.k/active/*/ops.log
 *.pid
 
 # IDE & OS
