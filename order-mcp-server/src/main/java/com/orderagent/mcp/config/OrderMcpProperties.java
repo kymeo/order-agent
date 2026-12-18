@@ -72,6 +72,7 @@ public class OrderMcpProperties {
         private String group = "refund-callback-group";
         private int maxAttempts = 5;
         private long baseBackoffMs = 200L;
+        private long claimMinIdleMs = 30000L;
 
         public String getStreamKey() {
             return streamKey;
@@ -103,6 +104,14 @@ public class OrderMcpProperties {
 
         public void setBaseBackoffMs(long baseBackoffMs) {
             this.baseBackoffMs = baseBackoffMs;
+        }
+
+        public long getClaimMinIdleMs() {
+            return claimMinIdleMs;
+        }
+
+        public void setClaimMinIdleMs(long claimMinIdleMs) {
+            this.claimMinIdleMs = claimMinIdleMs;
         }
     }
 

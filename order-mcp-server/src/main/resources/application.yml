@@ -47,5 +47,6 @@ order-mcp:
     group: refund-callback-group
     max-attempts: 5
     base-backoff-ms: 200
+    claim-min-idle-ms: 30000
   cors:
     allowed-origins: http://localhost:8080

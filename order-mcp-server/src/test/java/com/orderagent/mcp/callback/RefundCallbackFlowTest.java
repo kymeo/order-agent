@@ -9,11 +9,18 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.redis.connection.stream.Consumer;
+import org.springframework.data.redis.connection.stream.MapRecord;
+import org.springframework.data.redis.connection.stream.PendingMessagesSummary;
+import org.springframework.data.redis.connection.stream.ReadOffset;
+import org.springframework.data.redis.connection.stream.StreamOffset;
+import org.springframework.data.redis.connection.stream.StreamReadOptions;
 import org.springframework.data.redis.connection.stream.StreamRecords;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -23,11 +30,13 @@ import static org.assertj.core.api.Assertions.assertThat;
         "spring.flyway.clean-disabled=false",
         "order-mcp.callback.scheduler-enabled=false",
         "order-mcp.callback.max-attempts=3",
-        "order-mcp.callback.base-backoff-ms=5"
+        "order-mcp.callback.base-backoff-ms=5",
+        "order-mcp.callback.claim-min-idle-ms=10"
 })
 class RefundCallbackFlowTest {
 
     private static final String STREAM = "stream:refund:callback";
+    private static final String GROUP = "refund-callback-group";
 
     @Autowired
     private WriteGateway gateway;
@@ -151,6 +160,47 @@ class RefundCallbackFlowTest {
         assertThat(consumer.pollOnce()).isZero();
         assertThat(count("SELECT count(*) FROM refund_callback_dlq")).isEqualTo(1);
         assertThat(count("SELECT count(*) FROM buyer_wallets WHERE balance_cents <> 0")).isZero();
+    }
+
+    @Test
+    void reclaimsPendingCallbackFromDeadConsumerViaXAutoClaim() throws Exception {
+        ToolResponse submitted = gateway.submitRefund(new RefundRequest("TK-A-001", "ORD-A-001", 5000L, "尺码不合适", null));
+        assertThat(submitted.ok()).isTrue();
+
+        consumer.ensureGroup();
+        List<MapRecord<String, Object, Object>> deadConsumerRead = redis.opsForStream().read(
+                Consumer.from(GROUP, "dead-consumer-1"),
+                StreamReadOptions.empty().count(10),
+                StreamOffset.create(STREAM, ReadOffset.lastConsumed()));
+        assertThat(deadConsumerRead).hasSize(1);
+
+        PendingMessagesSummary pendingBefore = redis.opsForStream().pending(STREAM, GROUP);
+        assertThat(pendingBefore).isNotNull();
+        assertThat(pendingBefore.getTotalPendingMessages()).isEqualTo(1L);
+        assertThat(jdbc.queryForObject("SELECT status FROM orders WHERE order_id = 'ORD-A-001'", String.class))
+                .isEqualTo("REFUND_PENDING");
+        assertThat(jdbc.queryForObject("SELECT balance_cents FROM buyer_wallets WHERE user_id = 'USR-2001'", Long.class))
+                .isZero();
+
+        Thread.sleep(25L);
+
+        int processed = consumer.pollOnce();
+        assertThat(processed).isGreaterThanOrEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT status FROM orders WHERE order_id = 'ORD-A-001'", String.class))
+                .isEqualTo("REFUNDED");
+        assertThat(jdbc.queryForObject("SELECT refunded_amount_cents FROM orders WHERE order_id = 'ORD-A-001'", Long.class))
+                .isEqualTo(5000L);
+        assertThat(jdbc.queryForObject("SELECT status FROM refund_records WHERE operation_id = ?", String.class, submitted.operationId()))
+                .isEqualTo("SUCCEEDED");
+        assertThat(jdbc.queryForObject("SELECT status FROM payment_transactions WHERE operation_id = ?", String.class, submitted.operationId()))
+                .isEqualTo("SUCCEEDED");
+        assertThat(jdbc.queryForObject("SELECT balance_cents FROM buyer_wallets WHERE user_id = 'USR-2001'", Long.class))
+                .isEqualTo(5000L);
+
+        PendingMessagesSummary pendingAfter = redis.opsForStream().pending(STREAM, GROUP);
+        assertThat(pendingAfter).isNotNull();
+        assertThat(pendingAfter.getTotalPendingMessages()).isZero();
+        assertThat(consumer.pollOnce()).isZero();
     }
 
     private int count(String sql, Object... args) {

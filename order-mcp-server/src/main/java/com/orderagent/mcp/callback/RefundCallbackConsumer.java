@@ -3,9 +3,15 @@ package com.orderagent.mcp.callback;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orderagent.mcp.config.OrderMcpProperties;
+import org.redisson.api.AutoClaimResult;
+import org.redisson.api.RStream;
+import org.redisson.api.RedissonClient;
+import org.redisson.api.StreamMessageId;
+import org.redisson.client.codec.StringCodec;
 import org.springframework.data.redis.connection.stream.Consumer;
 import org.springframework.data.redis.connection.stream.MapRecord;
 import org.springframework.data.redis.connection.stream.ReadOffset;
+import org.springframework.data.redis.connection.stream.RecordId;
 import org.springframework.data.redis.connection.stream.StreamOffset;
 import org.springframework.data.redis.connection.stream.StreamReadOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -15,15 +21,19 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 /**
- * Redis Stream consumer for refund callbacks: retries with exponential backoff and moves exhausted
- * messages into refund_callback_dlq before acknowledging them.
+ * Redis Stream consumer for refund callbacks: reclaims idle PEL entries via XAUTOCLAIM, retries
+ * with exponential backoff and moves exhausted messages into refund_callback_dlq before XACK.
  */
 @Component
 public class RefundCallbackConsumer {
 
+    private static final int BATCH_SIZE = 10;
+
     private final StringRedisTemplate redis;
+    private final RedissonClient redissonClient;
     private final OrderMcpProperties properties;
     private final RefundCallbackHandler handler;
     private final RefundCallbackDlqRepository dlqRepository;
@@ -31,11 +41,13 @@ public class RefundCallbackConsumer {
     private final String consumerName;
 
     public RefundCallbackConsumer(StringRedisTemplate redis,
+                                  RedissonClient redissonClient,
                                   OrderMcpProperties properties,
                                   RefundCallbackHandler handler,
                                   RefundCallbackDlqRepository dlqRepository,
                                   ObjectMapper objectMapper) {
         this.redis = redis;
+        this.redissonClient = redissonClient;
         this.properties = properties;
         this.handler = handler;
         this.dlqRepository = dlqRepository;
@@ -47,17 +59,48 @@ public class RefundCallbackConsumer {
         ensureGroup();
         String streamKey = properties.getCallback().getStreamKey();
         String group = properties.getCallback().getGroup();
+        int processed = reclaimPending(streamKey, group);
         List<MapRecord<String, Object, Object>> records = redis.opsForStream().read(
                 Consumer.from(group, consumerName),
-                StreamReadOptions.empty().count(10),
+                StreamReadOptions.empty().count(BATCH_SIZE),
                 StreamOffset.create(streamKey, ReadOffset.lastConsumed()));
-        if (records == null || records.isEmpty()) {
+        if (records != null && !records.isEmpty()) {
+            for (MapRecord<String, Object, Object> record : records) {
+                process(record);
+            }
+            processed += records.size();
+        }
+        return processed;
+    }
+
+    private int reclaimPending(String streamKey, String group) {
+        long minIdleMs = Math.max(0L, properties.getCallback().getClaimMinIdleMs());
+        RStream<String, String> stream = redissonClient.getStream(streamKey, StringCodec.INSTANCE);
+        AutoClaimResult<String, String> claimed;
+        try {
+            claimed = stream.autoClaim(group, consumerName, minIdleMs, TimeUnit.MILLISECONDS,
+                    StreamMessageId.MIN, BATCH_SIZE);
+        } catch (RuntimeException e) {
+            String message = e.getMessage();
+            if (message != null && (message.contains("NOGROUP") || message.contains("no such key"))) {
+                return 0;
+            }
+            throw e;
+        }
+        if (claimed == null || claimed.getMessages() == null || claimed.getMessages().isEmpty()) {
             return 0;
         }
-        for (MapRecord<String, Object, Object> record : records) {
+        int processed = 0;
+        for (Map.Entry<StreamMessageId, Map<String, String>> entry : claimed.getMessages().entrySet()) {
+            Map<Object, Object> body = entry.getValue() == null
+                    ? Map.of()
+                    : new LinkedHashMap<>(entry.getValue());
+            MapRecord<String, Object, Object> record = MapRecord.create(streamKey, body)
+                    .withId(RecordId.of(entry.getKey().toString()));
             process(record);
+            processed++;
         }
-        return records.size();
+        return processed;
     }
 
     void ensureGroup() {
