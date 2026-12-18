@@ -7,6 +7,7 @@ import logging
 import time
 from collections.abc import Collection
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -21,6 +22,14 @@ from .models import (
     ToolResponse,
 )
 from .sse import SseIncrementalParser, extract_run_result_from_events, parse_sse_text
+
+_LOCALHOST_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _should_trust_env(base_url: str) -> bool:
+    """Disable env proxy inheritance for localhost targets so local SOCKS proxies do not interfere."""
+    host = (urlsplit(base_url).hostname or "").strip().lower().rstrip(".")
+    return host not in _LOCALHOST_HOSTS
 
 
 class OrderAgentClient:
@@ -38,6 +47,7 @@ class OrderAgentClient:
             base_url=self.base_url,
             timeout=httpx.Timeout(timeout),
             transport=transport,
+            trust_env=_should_trust_env(self.base_url),
         )
 
     async def aclose(self) -> None:
@@ -279,6 +289,7 @@ class McpAdminClient:
             base_url=self.base_url,
             timeout=httpx.Timeout(timeout),
             transport=transport,
+            trust_env=_should_trust_env(self.base_url),
         )
 
     async def aclose(self) -> None:
