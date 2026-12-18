@@ -12,6 +12,7 @@ import com.orderagent.agent.config.AgentProperties;
 import com.orderagent.agent.gateway.McpToolResult;
 import com.orderagent.agent.gateway.OrderToolGateway;
 import com.orderagent.agent.llm.AgentLlmClient;
+import com.orderagent.agent.llm.OfflineRuleLlmClient;
 import com.orderagent.agent.rag.PolicyRetriever;
 import com.orderagent.agent.thread.GraphCheckpointRepository;
 import com.orderagent.agent.thread.ThreadState;
@@ -27,12 +28,15 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
 /**
  * StateGraph topology (Spring AI Alibaba Graph) for the after-sales agent:
- * analyze -> retrieve_policy -> evaluate_policy -> {create_approval | submit_refund | finalize} -> finalize.
+ * analyze -> {retrieve_policy | update_address | submit_refund | finalize};
+ * retrieve_policy -> {evaluate_policy | finalize};
+ * evaluate_policy -> {create_approval | submit_refund | finalize} -> finalize.
  * Every node emits SSE events and the final node persists the PG checkpoint.
  */
 @Component
@@ -40,8 +44,8 @@ public class OrderAgentWorkflow {
 
     private static final Logger log = LoggerFactory.getLogger(OrderAgentWorkflow.class);
     private static final List<String> STATE_KEYS = List.of(
-            "threadId", "message", "intent", "reason", "policyQuery", "amountCents", "shopId", "orderDate",
-            "orderData", "citations", "evaluation", "decision", "ruleCode", "approvedAmountCents",
+            "threadId", "message", "intent", "reason", "policyQuery", "newAddress", "amountCents", "shopId",
+            "orderDate", "orderData", "citations", "evaluation", "decision", "ruleCode", "approvedAmountCents",
             "approvalId", "writeResult", "finalAnswer", "status", "route");
 
     private final OrderToolGateway gateway;
@@ -74,17 +78,22 @@ public class OrderAgentWorkflow {
             stateGraph.addNode("evaluate_policy", AsyncNodeAction.node_async(this::evaluatePolicy));
             stateGraph.addNode("create_approval", AsyncNodeAction.node_async(this::createApproval));
             stateGraph.addNode("submit_refund", AsyncNodeAction.node_async(this::submitRefund));
+            stateGraph.addNode("update_address", AsyncNodeAction.node_async(this::updateAddress));
             stateGraph.addNode("finalize", AsyncNodeAction.node_async(this::finalizeRun));
 
             stateGraph.addEdge(StateGraph.START, "analyze");
             stateGraph.addConditionalEdges("analyze", AsyncEdgeAction.edge_async(this::routeAfterAnalyze),
-                    Map.of("continue", "retrieve_policy", "submit", "submit_refund", "finalize", "finalize"));
+                    Map.of("continue", "retrieve_policy",
+                            "update_address", "update_address",
+                            "submit", "submit_refund",
+                            "finalize", "finalize"));
             stateGraph.addConditionalEdges("retrieve_policy", AsyncEdgeAction.edge_async(this::routeAfterRetrieve),
                     Map.of("evaluate", "evaluate_policy", "finalize", "finalize"));
             stateGraph.addConditionalEdges("evaluate_policy", AsyncEdgeAction.edge_async(this::routeAfterEvaluate),
                     Map.of("approval", "create_approval", "submit", "submit_refund", "finalize", "finalize"));
             stateGraph.addEdge("create_approval", "finalize");
             stateGraph.addEdge("submit_refund", "finalize");
+            stateGraph.addEdge("update_address", "finalize");
             stateGraph.addEdge("finalize", StateGraph.END);
             return stateGraph.compile(CompileConfig.builder().recursionLimit(20).build());
         } catch (Exception error) {
@@ -139,7 +148,7 @@ public class OrderAgentWorkflow {
         AgentLlmClient.Proposal proposal = llm.analyze(context.message(), summarize(orderData),
                 context.llmCallContext());
         context.recordLlm(proposal.usage(), proposal.mode());
-        String intent = proposal.intent() == null ? "OTHER" : proposal.intent();
+        String intent = normalizeIntent(proposal.intent(), proposal.newAddress(), context.message());
         Long amount = proposal.amountCents();
         if ("REFUND".equals(intent) && amount == null && !orderData.isEmpty()) {
             long paid = number(orderData, "paidAmountCents", "paid_amount_cents");
@@ -155,13 +164,24 @@ public class OrderAgentWorkflow {
             context.emit("node", "analyze", null, Map.of("phase", "exit", "intent", intent));
             return updates;
         }
+        if ("UPDATE_ADDRESS".equals(intent) && orderId.isBlank()) {
+            updates.put("status", "COMPLETED");
+            updates.put("finalAnswer", "缺少订单号，无法修改收货地址，请提供需要修改地址的订单号。");
+            updates.put("route", "finalize");
+            context.emit("node", "analyze", null, Map.of("phase", "exit", "intent", intent));
+            return updates;
+        }
 
+        String newAddress = "UPDATE_ADDRESS".equals(intent)
+                ? resolveNewAddress(proposal.newAddress(), context.message())
+                : "";
         updates.put("message", PiiSanitizer.mask(context.message()));
         updates.put("intent", intent);
         updates.put("reason", PiiSanitizer.mask(proposal.reason() == null ? "" : proposal.reason()));
         updates.put("policyQuery", PiiSanitizer.mask(
                 proposal.policyQuery() == null || proposal.policyQuery().isBlank()
                         ? context.message() : proposal.policyQuery()));
+        updates.put("newAddress", PiiSanitizer.mask(newAddress));
         updates.put("amountCents", amount == null ? 0L : amount);
         updates.put("shopId", shopId);
         updates.put("orderDate", orderDate);
@@ -178,6 +198,8 @@ public class OrderAgentWorkflow {
             updates.put("approvedAmountCents", resumeAmount);
             updates.put("decision", "APPROVED");
             updates.put("route", "submit");
+        } else if ("UPDATE_ADDRESS".equals(intent)) {
+            updates.put("route", "update_address");
         } else {
             updates.put("route", "continue");
         }
@@ -379,6 +401,64 @@ public class OrderAgentWorkflow {
         return updates;
     }
 
+    private Map<String, Object> updateAddress(OverAllState state) {
+        AgentRunContext context = context(state);
+        context.enterStep("update_address");
+        context.emit("node", "update_address", null, Map.of("phase", "enter"));
+        Map<String, Object> updates = new LinkedHashMap<>();
+        if (context.isCancelled()) {
+            updates.put("status", "CANCELLED");
+            context.emit("node", "update_address", null, Map.of("phase", "exit"));
+            return updates;
+        }
+        String orderId = context.orderId() == null ? "" : context.orderId();
+        String newAddress = str(state, "newAddress");
+        Map<String, Object> args = new LinkedHashMap<>();
+        args.put("ticket_id", context.ticketId());
+        args.put("order_id", orderId);
+        args.put("new_address", newAddress);
+        context.emit("tool_call", "update_address", null,
+                Map.of("name", "update_shipping_address", "args", args));
+
+        McpToolResult result = gateway.updateShippingAddress(context.ticketId(), orderId, newAddress);
+        Map<String, Object> resultMeta = new LinkedHashMap<>();
+        resultMeta.put("name", "update_shipping_address");
+        resultMeta.put("ok", result.ok());
+        resultMeta.put("decision", result.decision());
+        resultMeta.put("rule_code", result.ruleCode());
+        resultMeta.put("operation_id", result.operationId());
+        resultMeta.put("replayed", result.replayed());
+        context.emit("tool_result", "update_address", result.message(), resultMeta);
+
+        String decision = nullToEmpty(result.decision());
+        String ruleCode = nullToEmpty(result.ruleCode());
+        updates.put("decision", decision);
+        updates.put("ruleCode", ruleCode);
+
+        if (result.ok()) {
+            Map<String, Object> data = result.data();
+            String updatedAddress = firstNonBlank(data, "shipping_address", "shippingAddress");
+            if (updatedAddress.isBlank()) {
+                updatedAddress = newAddress;
+            }
+            updates.put("writeResult", data);
+            updates.put("status", "COMPLETED");
+            updates.put("finalAnswer", "已为您更新订单 " + orderId + " 的收货地址为：" + updatedAddress + "。");
+        } else {
+            Map<String, Object> guardMeta = new LinkedHashMap<>();
+            guardMeta.put("decision", decision.isBlank() ? "DENY" : decision);
+            guardMeta.put("rule_code", ruleCode);
+            guardMeta.put("reason", nullToEmpty(result.message()));
+            guardMeta.put("write_allowed", false);
+            context.emit("guard", "update_address", null, guardMeta);
+            updates.put("status", "DENY".equals(decision) ? "COMPLETED" : "FAILED");
+            updates.put("finalAnswer", "收货地址修改被拒绝（规则 " + ruleCode + "："
+                    + nullToEmpty(result.message()) + "）。未修改订单收货地址。");
+        }
+        context.emit("node", "update_address", null, Map.of("phase", "exit"));
+        return updates;
+    }
+
     private Map<String, Object> finalizeRun(OverAllState state) {
         AgentRunContext context = context(state);
         context.enterStep("finalize");
@@ -416,6 +496,10 @@ public class OrderAgentWorkflow {
         persisted.put("intent", str(state, "intent"));
         persisted.put("reason", str(state, "reason"));
         persisted.put("policyQuery", str(state, "policyQuery"));
+        String newAddress = str(state, "newAddress");
+        if (!newAddress.isBlank()) {
+            persisted.put("newAddress", newAddress);
+        }
         persisted.put("amountCents", longValue(state, "amountCents"));
         persisted.put("shopId", str(state, "shopId"));
         persisted.put("orderDate", str(state, "orderDate"));
@@ -443,11 +527,42 @@ public class OrderAgentWorkflow {
     }
 
     private String routeAfterAnalyze(OverAllState state) {
-        String route = str(state, "route");
-        if ("submit".equals(route)) {
-            return "submit";
+        return switch (str(state, "route")) {
+            case "submit" -> "submit";
+            case "update_address" -> "update_address";
+            case "finalize" -> "finalize";
+            default -> "continue";
+        };
+    }
+
+    private String normalizeIntent(String rawIntent, String proposalNewAddress, String message) {
+        String normalized = rawIntent == null ? "OTHER" : rawIntent.trim().toUpperCase(Locale.ROOT);
+        if ("UPDATE_ADDRESS".equals(normalized)
+                || "UPDATE_SHIPPING_ADDRESS".equals(normalized)
+                || "ADDRESS_UPDATE".equals(normalized)
+                || "CHANGE_ADDRESS".equals(normalized)
+                || "MODIFY_ADDRESS".equals(normalized)) {
+            return "UPDATE_ADDRESS";
         }
-        return "finalize".equals(route) ? "finalize" : "continue";
+        if ("REFUND".equals(normalized)) {
+            return "REFUND";
+        }
+        boolean hasProposedAddress = proposalNewAddress != null && !proposalNewAddress.isBlank();
+        if (("OTHER".equals(normalized) || "LOGISTICS_QUERY".equals(normalized))
+                && (hasProposedAddress || OfflineRuleLlmClient.isAddressUpdateMessage(message))) {
+            return "UPDATE_ADDRESS";
+        }
+        return normalized.isBlank() ? "OTHER" : normalized;
+    }
+
+    private String resolveNewAddress(String proposalNewAddress, String message) {
+        if (proposalNewAddress != null && !proposalNewAddress.isBlank()) {
+            String cleaned = OfflineRuleLlmClient.trimAddressPunctuation(proposalNewAddress);
+            if (!cleaned.isBlank()) {
+                return cleaned;
+            }
+        }
+        return OfflineRuleLlmClient.extractAddress(message);
     }
 
     private String routeAfterRetrieve(OverAllState state) {

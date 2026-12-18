@@ -11,6 +11,7 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -20,8 +21,9 @@ import java.util.Map;
 public class OpenAiAgentLlmClient implements AgentLlmClient {
 
     private static final String SYSTEM_PROMPT = "你是订单售后意图抽取器。只输出严格 JSON，不要 markdown。"
-            + "字段：intent 取值 REFUND|POLICY_QUERY|LOGISTICS_QUERY|OTHER；"
-            + "amount_cents 为整数分或 null；reason 为简短中文原因；policy_query 为用于检索售后政策的查询语句。"
+            + "字段：intent 取值 REFUND|UPDATE_ADDRESS|POLICY_QUERY|LOGISTICS_QUERY|OTHER；"
+            + "amount_cents 为整数分或 null；reason 为简短中文原因；policy_query 为用于检索售后政策的查询语句；"
+            + "new_address 为修改收货地址时的目标收货地址（非改地址意图为 null）。"
             + "用户消息中的手机号、身份证、银行卡、邮箱等隐私已脱敏，不要复原。";
 
     private static final String REACT_SYSTEM_PROMPT = "你是订单售后 ReAct Agent。每步只输出严格 JSON，不要 markdown。"
@@ -88,14 +90,23 @@ public class OpenAiAgentLlmClient implements AgentLlmClient {
         String content = response.getResult().getOutput().getText();
         Usage usage = extractUsage(response);
         JsonNode json = parseJson(content);
-        String intent = json.path("intent").asText("OTHER").toUpperCase();
+        String intent = json.path("intent").asText("OTHER").trim().toUpperCase(Locale.ROOT);
         Long amount = json.hasNonNull("amount_cents") ? json.get("amount_cents").asLong() : null;
         String reason = json.path("reason").asText("");
         String policyQuery = json.path("policy_query").asText(message == null ? "" : message);
         if (policyQuery.isBlank()) {
             policyQuery = message == null ? "" : message;
         }
-        return new Proposal(intent, amount, reason, policyQuery, usage, "real");
+        String newAddress = null;
+        if (json.hasNonNull("new_address")) {
+            newAddress = json.get("new_address").asText("").trim();
+        } else if (json.hasNonNull("newAddress")) {
+            newAddress = json.get("newAddress").asText("").trim();
+        }
+        if (newAddress != null && newAddress.isBlank()) {
+            newAddress = null;
+        }
+        return new Proposal(intent, amount, reason, policyQuery, newAddress, usage, "real");
     }
 
     @Override

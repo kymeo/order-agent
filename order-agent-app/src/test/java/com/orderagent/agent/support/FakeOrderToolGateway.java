@@ -2,6 +2,7 @@ package com.orderagent.agent.support;
 
 import com.orderagent.agent.gateway.McpToolResult;
 import com.orderagent.agent.gateway.OrderToolGateway;
+import com.orderagent.common.idempotency.OperationIdGenerator;
 import com.orderagent.common.policy.PolicyDecision;
 import com.orderagent.common.policy.PolicyGuard;
 import com.orderagent.common.policy.PolicyGuardResult;
@@ -31,6 +32,7 @@ public class FakeOrderToolGateway implements OrderToolGateway {
     public final List<Map<String, Object>> submittedRefunds = new CopyOnWriteArrayList<>();
     public final List<Map<String, Object>> createdApprovals = new CopyOnWriteArrayList<>();
     public final List<Map<String, Object>> cancelledReservations = new CopyOnWriteArrayList<>();
+    public final List<Map<String, Object>> updatedAddresses = new CopyOnWriteArrayList<>();
     private final Map<String, String> reservedPrevStatus = new ConcurrentHashMap<>();
     private final Map<String, InMemoryApproval> inMemoryApprovals = new ConcurrentHashMap<>();
     private final AtomicInteger sequence = new AtomicInteger();
@@ -51,6 +53,7 @@ public class FakeOrderToolGateway implements OrderToolGateway {
         submittedRefunds.clear();
         createdApprovals.clear();
         cancelledReservations.clear();
+        updatedAddresses.clear();
         reservedPrevStatus.clear();
         inMemoryApprovals.clear();
         sequence.set(0);
@@ -89,6 +92,17 @@ public class FakeOrderToolGateway implements OrderToolGateway {
                 "2026-12-05", "2026-12-14"));
         orders.put("ORD-A-004", order("ORD-A-004", "SHOP_A", "USR-2004", "APPAREL", 35000, 0, "DELIVERED",
                 "2026-11-30", "2026-12-13"));
+        Map<String, Object> ordA012 = order("ORD-A-012", "SHOP_A", "USR-2012", "APPAREL", 25000, 0, "PAID",
+                "2026-12-15", null);
+        ordA012.put("shippingAddress", "北京市海淀区中关村大街1号");
+        ordA012.put("trackingNo", null);
+        ordA012.put("logisticsStatus", null);
+        orders.put("ORD-A-012", ordA012);
+        Map<String, Object> ordA013 = order("ORD-A-013", "SHOP_A", "USR-2013", "APPAREL", 3800, 0, "SHIPPED",
+                "2026-12-14", null);
+        ordA013.put("shippingAddress", "广州市越秀区中山五路90号");
+        ordA013.put("logisticsStatus", "运输中");
+        orders.put("ORD-A-013", ordA013);
         orders.put("ORD-C-005", order("ORD-C-005", "SHOP_C", "USR-4005", "INTIMATE_APPAREL", 5200, 0, "DELIVERED",
                 "2026-09-10", "2026-09-12"));
         orders.put("ORD-B-008", order("ORD-B-008", "SHOP_B", "USR-3008", "ELECTRONICS", 35900, 0, "DELIVERED",
@@ -383,20 +397,29 @@ public class FakeOrderToolGateway implements OrderToolGateway {
 
     @Override
     public McpToolResult updateShippingAddress(String ticketId, String orderId, String newAddress) {
+        String normalizedAddress = newAddress == null ? "" : newAddress.trim();
+        String operationId = OperationIdGenerator.generate(
+                ticketId, orderId, "update_shipping_address", Map.of("newAddress", normalizedAddress));
         Map<String, Object> order = orders.get(orderId);
         if (order == null) {
-            return new McpToolResult(false, null, "DENY", "ERR_ORDER_NOT_FOUND",
+            return new McpToolResult(false, operationId, "DENY", "ERR_ORDER_NOT_FOUND",
                     "Order not found: " + orderId, Map.of(), false);
         }
         PolicyGuardResult guard = new PolicyGuard().evaluateAddressChange(
-                OrderStatus.valueOf(String.valueOf(order.get("status"))), newAddress);
+                OrderStatus.valueOf(String.valueOf(order.get("status"))), normalizedAddress);
         if (guard.decision() == PolicyDecision.DENY) {
-            return new McpToolResult(false, null, guard.decision().name(), guard.ruleCode(),
+            return new McpToolResult(false, operationId, guard.decision().name(), guard.ruleCode(),
                     guard.reason(), Map.of(), false);
         }
-        order.put("shippingAddress", newAddress.trim());
-        return new McpToolResult(true, "op-fake-address", guard.decision().name(), guard.ruleCode(), "ok",
-                Map.of("order_id", orderId, "shipping_address", newAddress.trim()), false);
+        order.put("shippingAddress", normalizedAddress);
+        Map<String, Object> call = new LinkedHashMap<>();
+        call.put("ticket_id", ticketId);
+        call.put("order_id", orderId);
+        call.put("new_address", normalizedAddress);
+        call.put("operation_id", operationId);
+        updatedAddresses.add(call);
+        return new McpToolResult(true, operationId, guard.decision().name(), guard.ruleCode(), guard.reason(),
+                Map.of("order_id", orderId, "shipping_address", normalizedAddress), false);
     }
 
     @Override

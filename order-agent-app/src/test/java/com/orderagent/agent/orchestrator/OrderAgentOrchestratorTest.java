@@ -14,6 +14,7 @@ import com.orderagent.agent.web.AgentChatRequest;
 import com.orderagent.common.dto.AgentStreamEvent;
 import com.orderagent.common.dto.ApprovalDecisionRequest;
 import com.orderagent.common.dto.ApprovalTaskDto;
+import com.orderagent.common.idempotency.OperationIdGenerator;
 import com.orderagent.common.state.ApprovalStatus;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
@@ -302,6 +303,75 @@ class OrderAgentOrchestratorTest {
         String stateJson = objectMapper.writeValueAsString(thread.data());
         assertThat(stateJson).doesNotContain("13800138000");
         assertThat(firstEvent(result, "thread").content()).contains("138****8000");
+    }
+
+    @Test
+    void graphModeAddressUpdateSucceedsForPaidOrder() {
+        String newAddress = "杭州市余杭区文一西路969号";
+        AgentRunResult result = orchestrator.runSync(new AgentChatRequest(
+                null, "TK-A-012", "USR-2012", "ORD-A-012",
+                "订单 ORD-A-012 还未发货，请帮我把收货地址修改为：" + newAddress, "graph"));
+
+        assertThat(result.status()).isEqualTo("COMPLETED");
+        assertThat(gateway.updatedAddresses).hasSize(1);
+        assertThat(gateway.updatedAddresses.get(0).get("order_id")).isEqualTo("ORD-A-012");
+        assertThat(gateway.updatedAddresses.get(0).get("new_address")).isEqualTo(newAddress);
+        assertThat(gateway.getOrder("ORD-A-012").data().get("shippingAddress")).isEqualTo(newAddress);
+
+        String expectedOpId = OperationIdGenerator.generate(
+                "TK-A-012", "ORD-A-012", "update_shipping_address", Map.of("newAddress", newAddress));
+        AgentStreamEvent toolCall = firstEvent(result, "tool_call");
+        assertThat(toolCall.metadata().get("name")).isEqualTo("update_shipping_address");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> callArgs = (Map<String, Object>) toolCall.metadata().get("args");
+        assertThat(callArgs.get("order_id")).isEqualTo("ORD-A-012");
+        assertThat(callArgs.get("new_address")).isEqualTo(newAddress);
+
+        AgentStreamEvent toolResult = firstEvent(result, "tool_result");
+        assertThat(toolResult.metadata().get("name")).isEqualTo("update_shipping_address");
+        assertThat(toolResult.metadata().get("ok")).isEqualTo(true);
+        assertThat(toolResult.metadata().get("decision")).isEqualTo("AUTO_APPROVE_FAST");
+        assertThat(toolResult.metadata().get("rule_code")).isEqualTo("AUTO_ADDRESS_UPDATE");
+        assertThat(toolResult.metadata().get("operation_id")).isEqualTo(expectedOpId);
+
+        List<String> nodes = result.events().stream()
+                .filter(e -> "node".equals(e.type()))
+                .map(AgentStreamEvent::node)
+                .toList();
+        assertThat(nodes).contains("analyze", "update_address", "finalize");
+        assertThat(result.finalAnswer()).contains(newAddress);
+
+        ThreadState thread = orchestrator.thread(result.threadId()).orElseThrow();
+        assertThat(thread.status()).isEqualTo("COMPLETED");
+        assertThat(thread.orderId()).isEqualTo("ORD-A-012");
+        assertThat(thread.data().get("intent")).isEqualTo("UPDATE_ADDRESS");
+    }
+
+    @Test
+    void graphModeAddressUpdateDeniedForShippedOrderByPolicyGuard() {
+        AgentRunResult result = orchestrator.runSync(new AgentChatRequest(
+                null, "TK-A-013", "USR-2013", "ORD-A-013",
+                "订单 ORD-A-013 请帮我把收货地址修改为：杭州市余杭区文一西路969号", "graph"));
+
+        assertThat(result.status()).isEqualTo("COMPLETED");
+        assertThat(gateway.updatedAddresses).isEmpty();
+        assertThat(gateway.getOrder("ORD-A-013").data().get("shippingAddress"))
+                .isEqualTo("广州市越秀区中山五路90号");
+
+        AgentStreamEvent toolCall = firstEvent(result, "tool_call");
+        assertThat(toolCall.metadata().get("name")).isEqualTo("update_shipping_address");
+
+        AgentStreamEvent toolResult = firstEvent(result, "tool_result");
+        assertThat(toolResult.metadata().get("name")).isEqualTo("update_shipping_address");
+        assertThat(toolResult.metadata().get("ok")).isEqualTo(false);
+        assertThat(toolResult.metadata().get("decision")).isEqualTo("DENY");
+        assertThat(toolResult.metadata().get("rule_code")).isEqualTo("ERR_ADDRESS_CHANGE_AFTER_SHIPMENT");
+
+        AgentStreamEvent guard = firstEvent(result, "guard");
+        assertThat(guard.metadata().get("decision")).isEqualTo("DENY");
+        assertThat(guard.metadata().get("rule_code")).isEqualTo("ERR_ADDRESS_CHANGE_AFTER_SHIPMENT");
+        assertThat(guard.metadata().get("write_allowed")).isEqualTo(false);
+        assertThat(result.finalAnswer()).contains("ERR_ADDRESS_CHANGE_AFTER_SHIPMENT");
     }
 
     @Test

@@ -24,7 +24,12 @@ public interface AgentLlmClient {
     record Usage(int promptTokens, int completionTokens) {
     }
 
-    record Proposal(String intent, Long amountCents, String reason, String policyQuery, Usage usage, String mode) {
+    record Proposal(String intent, Long amountCents, String reason, String policyQuery,
+                    String newAddress, Usage usage, String mode) {
+        public Proposal(String intent, Long amountCents, String reason, String policyQuery,
+                        Usage usage, String mode) {
+            this(intent, amountCents, reason, policyQuery, null, usage, mode);
+        }
     }
 
     record ReactAction(String thought, String action, Map<String, Object> args,

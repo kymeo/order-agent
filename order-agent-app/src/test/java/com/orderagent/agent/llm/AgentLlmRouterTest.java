@@ -3,6 +3,13 @@ package com.orderagent.agent.llm;
 import com.orderagent.agent.advisor.AgentBudgetExceededException;
 import com.orderagent.agent.advisor.LlmCallContext;
 import com.orderagent.agent.config.AgentProperties;
+import com.orderagent.agent.orchestrator.AgentRunContext;
+import com.orderagent.agent.orchestrator.OrderAgentWorkflow;
+import com.orderagent.agent.rag.PolicyRetriever;
+import com.orderagent.agent.support.FakeOrderToolGateway;
+import com.orderagent.agent.thread.GraphCheckpointRepository;
+import com.orderagent.agent.thread.ThreadEventRepository;
+import com.orderagent.common.dto.AgentStreamEvent;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.metadata.ChatResponseMetadata;
@@ -14,6 +21,8 @@ import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -158,6 +167,57 @@ class AgentLlmRouterTest {
                 .isInstanceOf(AgentBudgetExceededException.class);
     }
 
+    @Test
+    void realLlmUpdateAddressProposalDrivesStateGraphWithAndWithoutNewAddressField() {
+        ChatModel chatModel = mock(ChatModel.class);
+        when(chatModel.call(any(Prompt.class)))
+                .thenReturn(jsonResponse(
+                        "{\"intent\":\"UPDATE_ADDRESS\",\"amount_cents\":null,"
+                                + "\"reason\":\"修改收货地址\",\"policy_query\":\"收货地址\","
+                                + "\"new_address\":\"杭州市余杭区文一西路969号\"}"))
+                .thenReturn(jsonResponse(
+                        "{\"intent\":\"UPDATE_ADDRESS\",\"amount_cents\":null,"
+                                + "\"reason\":\"修改收货地址\",\"policy_query\":\"收货地址\","
+                                + "\"new_address\":null}"));
+
+        OpenAiAgentLlmClient realClient = new OpenAiAgentLlmClient(chatModel, "deepseek-v4.1-flash-1214");
+        FakeOrderToolGateway gateway = new FakeOrderToolGateway();
+        OrderAgentWorkflow workflow = new OrderAgentWorkflow(
+                gateway, mock(PolicyRetriever.class), realClient,
+                properties("real"), mock(GraphCheckpointRepository.class));
+
+        List<AgentStreamEvent> firstEvents = new CopyOnWriteArrayList<>();
+        AgentRunContext firstCtx = new AgentRunContext("th-real-addr-1", "TK-A-012-R1", "USR-2012", "ORD-A-012",
+                "tr-real-addr-1", "订单 ORD-A-012 还未发货，请帮我把收货地址修改为：杭州市余杭区文一西路969号",
+                "graph", null, null, false, firstEvents::add, mock(ThreadEventRepository.class), 8, 20000);
+        Map<String, Object> firstResult = workflow.run(firstCtx);
+
+        assertThat(firstResult.get("status")).isEqualTo("COMPLETED");
+        assertThat(gateway.getOrder("ORD-A-012").data().get("shippingAddress"))
+                .isEqualTo("杭州市余杭区文一西路969号");
+        assertThat(firstEvents).anySatisfy(e -> {
+            assertThat(e.type()).isEqualTo("tool_result");
+            assertThat(e.metadata().get("name")).isEqualTo("update_shipping_address");
+            assertThat(e.metadata().get("ok")).isEqualTo(true);
+        });
+
+        // Second call: real LLM omits new_address -> workflow falls back cleanly to message extraction
+        List<AgentStreamEvent> secondEvents = new CopyOnWriteArrayList<>();
+        AgentRunContext secondCtx = new AgentRunContext("th-real-addr-2", "TK-A-012-R2", "USR-2012", "ORD-A-012",
+                "tr-real-addr-2", "订单 ORD-A-012 还未发货，请帮我把收货地址修改为：上海市浦东新区张江高科路88号",
+                "graph", null, null, false, secondEvents::add, mock(ThreadEventRepository.class), 8, 20000);
+        Map<String, Object> secondResult = workflow.run(secondCtx);
+
+        assertThat(secondResult.get("status")).isEqualTo("COMPLETED");
+        assertThat(gateway.getOrder("ORD-A-012").data().get("shippingAddress"))
+                .isEqualTo("上海市浦东新区张江高科路88号");
+        assertThat(secondEvents).anySatisfy(e -> {
+            assertThat(e.type()).isEqualTo("tool_result");
+            assertThat(e.metadata().get("name")).isEqualTo("update_shipping_address");
+            assertThat(e.metadata().get("ok")).isEqualTo(true);
+        });
+    }
+
     private AgentProperties properties(String mode) {
         AgentProperties properties = new AgentProperties();
         properties.getLlm().setMode(mode);
@@ -173,8 +233,12 @@ class AgentLlmRouterTest {
     }
 
     private ChatResponse jsonResponse() {
-        AssistantMessage message = new AssistantMessage(
+        return jsonResponse(
                 "{\"intent\":\"REFUND\",\"amount_cents\":5000,\"reason\":\"尺码不合适\",\"policy_query\":\"退货\"}");
+    }
+
+    private ChatResponse jsonResponse(String json) {
+        AssistantMessage message = new AssistantMessage(json);
         ChatResponseMetadata metadata = ChatResponseMetadata.builder()
                 .usage(new DefaultUsage(12, 8))
                 .build();

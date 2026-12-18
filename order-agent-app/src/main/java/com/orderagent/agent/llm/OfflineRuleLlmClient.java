@@ -4,6 +4,7 @@ import com.orderagent.agent.advisor.LlmCallContext;
 
 import java.math.BigDecimal;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -33,6 +34,8 @@ public class OfflineRuleLlmClient implements AgentLlmClient {
         String intent;
         if (containsAny(text, "退款", "退货", "退钱", "退费")) {
             intent = "REFUND";
+        } else if (isAddressUpdateMessage(text)) {
+            intent = "UPDATE_ADDRESS";
         } else if (containsAny(text, "物流", "快递", "发货", "到哪")) {
             intent = "LOGISTICS_QUERY";
         } else if (containsAny(text, "政策", "规则", "几天", "能退吗", "可以退吗", "拆封")) {
@@ -42,7 +45,8 @@ public class OfflineRuleLlmClient implements AgentLlmClient {
         }
         Long amount = extractAmount(text);
         String reason = extractReason(text);
-        return new Proposal(intent, amount, reason, text, new Usage(0, 0), "offline-rule");
+        String newAddress = "UPDATE_ADDRESS".equals(intent) ? extractAddress(text) : null;
+        return new Proposal(intent, amount, reason, text, newAddress, new Usage(0, 0), "offline-rule");
     }
 
     @Override
@@ -78,7 +82,7 @@ public class OfflineRuleLlmClient implements AgentLlmClient {
                     ? approvedOverride : resolveRefundAmount(proposal, orderObs));
         }
 
-        if (containsAny(text, "改地址", "修改地址", "收货地址")) {
+        if (isAddressUpdateMessage(text)) {
             if (orderId.isBlank()) {
                 return finish("缺少订单号", "请提供需要修改收货地址的订单号。");
             }
@@ -239,16 +243,81 @@ public class OfflineRuleLlmClient implements AgentLlmClient {
         }
     }
 
-    private String extractAddress(String text) {
-        int idx = text.indexOf("改为");
-        if (idx >= 0 && idx + 2 < text.length()) {
-            return text.substring(idx + 2).trim();
+    public static boolean isAddressUpdateMessage(String text) {
+        if (text == null || text.isBlank()) {
+            return false;
         }
-        idx = text.indexOf("到");
-        if (idx >= 0 && idx + 1 < text.length()) {
-            return text.substring(idx + 1).trim();
+        if (containsAnyStatic(text, "改地址", "修改地址", "收货地址", "更改地址", "更新地址", "换地址")) {
+            return true;
         }
-        return text.trim();
+        String lower = text.toLowerCase(Locale.ROOT);
+        return lower.contains("shipping address")
+                || lower.contains("update address")
+                || lower.contains("change address");
+    }
+
+    public static String extractAddress(String text) {
+        if (text == null || text.isBlank()) {
+            return "";
+        }
+        String[] markers = {
+                "修改为", "变更为", "更新为", "改为", "改成", "换成",
+                "地址为", "地址：", "地址:", "到"
+        };
+        for (String marker : markers) {
+            int idx = text.indexOf(marker);
+            if (idx >= 0 && idx + marker.length() < text.length()) {
+                String candidate = trimAddressPunctuation(text.substring(idx + marker.length()));
+                if (!candidate.isEmpty()) {
+                    return candidate;
+                }
+            }
+        }
+        String lower = text.toLowerCase(Locale.ROOT);
+        int toIdx = lower.indexOf(" to ");
+        if (toIdx >= 0 && toIdx + 4 < text.length()) {
+            String candidate = trimAddressPunctuation(text.substring(toIdx + 4));
+            if (!candidate.isEmpty()) {
+                return candidate;
+            }
+        }
+        return "";
+    }
+
+    public static String trimAddressPunctuation(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String value = raw.trim();
+        int start = 0;
+        int end = value.length();
+        while (start < end && isLeadingAddressDelimiter(value.charAt(start))) {
+            start++;
+        }
+        while (end > start && isTrailingAddressDelimiter(value.charAt(end - 1))) {
+            end--;
+        }
+        return value.substring(start, end).trim();
+    }
+
+    private static boolean isLeadingAddressDelimiter(char ch) {
+        return Character.isWhitespace(ch)
+                || ch == '：' || ch == ':' || ch == '“' || ch == '"' || ch == '\'' || ch == '，' || ch == ',';
+    }
+
+    private static boolean isTrailingAddressDelimiter(char ch) {
+        return Character.isWhitespace(ch)
+                || ch == '。' || ch == '.' || ch == '！' || ch == '!' || ch == '？' || ch == '?'
+                || ch == '”' || ch == '"' || ch == '\'';
+    }
+
+    private static boolean containsAnyStatic(String text, String... keywords) {
+        for (String keyword : keywords) {
+            if (text.contains(keyword)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private String yuan(long cents) {
