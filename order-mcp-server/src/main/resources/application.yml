@@ -41,7 +41,7 @@ order-mcp:
   business-date: ${BUSINESS_DATE:2026-12-16}
   lock:
     wait-ms: 3000
-    lease-ms: 15000
+    lease-ms: -1
   callback:
     stream-key: stream:refund:callback
     group: refund-callback-group

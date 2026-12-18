@@ -48,7 +48,7 @@ public class OrderMcpProperties {
 
     public static class Lock {
         private long waitMs = 3000L;
-        private long leaseMs = 15000L;
+        private long leaseMs = -1L;
 
         public long getWaitMs() {
             return waitMs;

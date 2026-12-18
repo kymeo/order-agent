@@ -196,7 +196,11 @@ public class WriteGateway {
         boolean acquired = false;
         ToolResponse response;
         try {
-            acquired = lock.tryLock(properties.getLock().getWaitMs(), properties.getLock().getLeaseMs(), TimeUnit.MILLISECONDS);
+            long waitMs = properties.getLock().getWaitMs();
+            long leaseMs = properties.getLock().getLeaseMs();
+            acquired = leaseMs <= 0
+                    ? lock.tryLock(waitMs, TimeUnit.MILLISECONDS)
+                    : lock.tryLock(waitMs, leaseMs, TimeUnit.MILLISECONDS);
             if (!acquired) {
                 return new ToolResponse(false, operationId, "ERROR", "ERR_ORDER_LOCK_TIMEOUT",
                         "Timed out waiting for order lock: " + orderId, Map.of(), false);
@@ -207,7 +211,9 @@ public class WriteGateway {
             return new ToolResponse(false, operationId, "ERROR", "ERR_LOCK_INTERRUPTED",
                     "Interrupted while waiting for order lock", Map.of(), false);
         } catch (RuntimeException e) {
-            return markFailed(operationId, e);
+            log.error("Write operation {} failed transiently; keeping ledger IN_PROGRESS for safe retry", operationId, e);
+            return new ToolResponse(false, operationId, "ERROR", "ERR_INTERNAL",
+                    "Internal error while processing operation", Map.of(), false);
         } finally {
             if (acquired && lock.isHeldByCurrentThread()) {
                 lock.unlock();
@@ -248,17 +254,6 @@ public class WriteGateway {
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("Corrupt ledger response for operation " + operationId, e);
         }
-    }
-
-    private ToolResponse markFailed(String operationId, RuntimeException error) {
-        ToolResponse response = new ToolResponse(false, operationId, "ERROR", "ERR_INTERNAL",
-                "Internal error while processing operation", Map.of(), false);
-        try {
-            ledgerRepository.markFailed(operationId, objectMapper.writeValueAsString(response));
-        } catch (Exception ignored) {
-            // best-effort: the original failure is returned to the caller
-        }
-        return response;
     }
 
     private String writeJson(Object value) {
