@@ -20,16 +20,35 @@ import java.nio.charset.StandardCharsets;
 public class StaticCharsetWebFilter implements WebFilter {
 
     private static final MediaType HTML_UTF8 = new MediaType("text", "html", StandardCharsets.UTF_8);
+    private static final MediaType JS_UTF8 = new MediaType("text", "javascript", StandardCharsets.UTF_8);
+    private static final MediaType CSS_UTF8 = new MediaType("text", "css", StandardCharsets.UTF_8);
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {
         String path = exchange.getRequest().getPath().pathWithinApplication().value();
-        if ("/".equals(path) || path.endsWith(".html")) {
+        MediaType targetType = targetMediaType(path);
+        if (targetType != null) {
             exchange.getResponse().beforeCommit(() -> {
-                exchange.getResponse().getHeaders().setContentType(HTML_UTF8);
+                if (exchange.getResponse().getStatusCode() == null
+                        || exchange.getResponse().getStatusCode().is2xxSuccessful()) {
+                    exchange.getResponse().getHeaders().setContentType(targetType);
+                }
                 return Mono.empty();
             });
         }
         return chain.filter(exchange);
+    }
+
+    private MediaType targetMediaType(String path) {
+        if ("/".equals(path) || path.endsWith(".html")) {
+            return HTML_UTF8;
+        }
+        if (path.endsWith(".js") || path.endsWith(".mjs")) {
+            return JS_UTF8;
+        }
+        if (path.endsWith(".css")) {
+            return CSS_UTF8;
+        }
+        return null;
     }
 }

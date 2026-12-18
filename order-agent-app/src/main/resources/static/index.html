@@ -1,129 +1,17 @@
 <!doctype html>
 <html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>售后理赔台 · Order Agent</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='6' fill='%2313212f'/%3E%3Ctext x='32' y='45' font-size='38' text-anchor='middle' fill='%23e8674f'%3E%E9%80%80%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/styles.css">
-</head>
-<body>
-<header class="topbar">
-  <div class="brand">
-    <span class="brand-mark" aria-hidden="true">退</span>
-    <div class="brand-text">
-      <h1>售后理赔台</h1>
-      <p>订单售后与退款 Agent · 每一分钱都有据可查</p>
-    </div>
-  </div>
-  <div class="topbar-status">
-    <span class="chip" id="llm-chip" title="当前 LLM 模式">LLM 读取中…</span>
-    <span class="chip" id="thread-chip" title="当前会话状态">未开始</span>
-    <button class="btn btn-ghost" id="reset-btn" type="button">重置演示数据</button>
-  </div>
-</header>
-
-<main class="desk">
-  <section class="pane pane-dialog" id="pane-dialog" aria-label="对话与剧本">
-    <div class="pane-head">
-      <h2>对话</h2>
-      <span class="pane-hint">先选剧本，或自己写一条申请</span>
-    </div>
-
-    <div class="scripts" role="group" aria-label="演示剧本">
-      <button type="button" class="script" data-script="fast"
-              data-order="ORD-A-001" data-user="USR-2001"
-              data-message="申请退款 50 元，尺码不合适">
-        <span class="script-name">秒退剧本</span>
-        <span class="script-meta">ORD-A-001 · ¥50 内合规秒退</span>
-      </button>
-      <button type="button" class="script" data-script="hitl"
-              data-order="ORD-A-004" data-user="USR-2004"
-              data-message="申请退款 300 元，质量问题">
-        <span class="script-name">审批剧本</span>
-        <span class="script-meta">ORD-A-004 · 超 ¥200 转主管审批</span>
-      </button>
-      <button type="button" class="script" data-script="deny"
-              data-order="ORD-A-010" data-user="USR-2010"
-              data-message="申请退款 45 元，不想要了">
-        <span class="script-name">拒退剧本</span>
-        <span class="script-meta">ORD-A-010 · 不可退品类被拦截</span>
-      </button>
-    </div>
-
-    <form id="chat-form" class="composer" autocomplete="off">
-      <div class="field-row">
-        <label class="field">
-          <span>订单号</span>
-          <input id="order-id" name="orderId" placeholder="ORD-A-001" required>
-        </label>
-        <label class="field">
-          <span>用户</span>
-          <input id="user-id" name="userId" placeholder="USR-2001" required>
-        </label>
-      </div>
-      <label class="field">
-        <span>申请内容</span>
-        <textarea id="message" name="message" rows="2" placeholder="例：申请退款 50 元，尺码不合适" required></textarea>
-      </label>
-      <div class="composer-actions">
-        <button class="btn btn-primary" id="send-btn" type="submit">发送申请</button>
-        <button class="btn btn-ghost" id="cancel-btn" type="button" disabled>取消运行</button>
-      </div>
-    </form>
-
-    <div id="chat-log" class="chat-log" aria-live="polite">
-      <p class="empty">选一个剧本或输入申请，开始一次运行。</p>
-    </div>
-  </section>
-
-  <section class="pane pane-trace" id="pane-trace" aria-label="运行轨迹">
-    <div class="pane-head">
-      <h2>运行轨迹</h2>
-      <div class="metrics" id="metrics" aria-live="polite"></div>
-    </div>
-    <div class="trace-legend" aria-hidden="true">
-      <span><i class="dot dot-node"></i>图节点</span>
-      <span><i class="dot dot-citation"></i>政策引用</span>
-      <span><i class="dot dot-guard"></i>规则守卫</span>
-      <span><i class="dot dot-tool"></i>MCP 工具</span>
-    </div>
-    <ol id="trace-feed" class="trace-feed">
-      <li class="empty">运行开始后，这里按顺序出现图节点、政策引用、守卫结论与 MCP 调用。</li>
-    </ol>
-  </section>
-
-  <section class="pane pane-ledger" id="pane-ledger" aria-label="审批与账本">
-    <div class="pane-head">
-      <h2>审批与账本</h2>
-      <button class="btn btn-small" id="refresh-ledger" type="button">刷新</button>
-    </div>
-
-    <div class="section-label">
-      <span>待审批</span>
-      <span class="count" id="approval-count">0</span>
-    </div>
-    <div id="approval-list" class="approval-list">
-      <p class="empty">没有待审批的退款。</p>
-    </div>
-
-    <div class="section-label">
-      <span>账本与资金</span>
-      <span class="mono muted" id="admin-base"></span>
-    </div>
-    <div class="ledger-tabs" role="tablist" aria-label="账本视图">
-      <button type="button" role="tab" aria-selected="true" data-ledger="ledger">账本</button>
-      <button type="button" role="tab" aria-selected="false" data-ledger="refunds">退款单</button>
-      <button type="button" role="tab" aria-selected="false" data-ledger="transactions">流水</button>
-      <button type="button" role="tab" aria-selected="false" data-ledger="wallets">钱包</button>
-    </div>
-    <div id="ledger-table" class="ledger-table">
-      <p class="empty">完成一笔退款后，这里会出现账本与资金流水。</p>
-    </div>
-  </section>
-</main>
-
-<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-<script src="/app.js" defer></script>
-</body>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>售后理赔台 · Order Agent</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='6' fill='%2313212f'/%3E%3Ctext x='32' y='45' font-size='38' text-anchor='middle' fill='%23e8674f'%3E%E9%80%80%3C/text%3E%3C/svg%3E"
+    />
+    <script type="module" crossorigin src="/assets/index-C0FX3mBR.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-DOudB5kO.css">
+  </head>
+  <body>
+    <div id="app"></div>
+  </body>
 </html>
