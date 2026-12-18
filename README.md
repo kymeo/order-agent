@@ -150,7 +150,7 @@ uv run --frozen --project eval python eval/run_all.py --suites all --modes graph
 无 API Key 时仅可显式运行离线冒烟（报告将强制标注 `OFFLINE_SMOKE`）：
 
 ```bash
-uv run --frozen --project eval python eval/run_all.py --suites all --modes graph,react --allow-offline
+uv run --frozen --project eval python eval/run_all.py --suites all --modes graph,react --allow-offline-smoke
 ```
 
 ## 真实 4 组黑盒实测结果（`2026-12-18` · `REAL_VERIFIED`）
@@ -183,7 +183,7 @@ uv run --frozen --project eval python eval/run_all.py --suites all --modes graph
 - **混合 RAG 与忠实度（`ragas`，`minimax:embo-01`，`hybrid` `topK=5`）**：生效日预过滤准确率 **100.00%**，条款 **`Hit@3 / Hit@K / Recall@K / MRR = 100.00% / 100.00% / 100.00% / 1.0000`**，引用锚定率 **100.00%**，答案忠实度 **1.0000**。
 
 > [!IMPORTANT]
-> **反刷分硬门禁说明**：`eval/run_all.py` 默认开启 `--require-real-llm`，只要任意请求降级为 `offline-rule` 或检测到 `hash` 占位向量，评测进程立刻以退出码 `2` 失败且拒绝签发 `REAL_VERIFIED`。`--allow-offline` 仅用于无密钥环境的功能冒烟，产物一律强制标记 `OFFLINE_SMOKE`，不可作为模型实测成绩引用。
+> **反刷分硬门禁说明**：`eval/run_all.py` 默认开启 `--require-real-llm`，只要任意请求降级为 `offline-rule` 或检测到 `hash` 占位向量，评测进程立刻以退出码 `2` 失败且拒绝签发 `REAL_VERIFIED`。`--allow-offline-smoke` 仅用于无密钥环境的功能冒烟，产物一律强制标记 `OFFLINE_SMOKE`，不可作为模型实测成绩引用。
 
 ## 目录导览与文档入口
 

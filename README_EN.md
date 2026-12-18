@@ -150,7 +150,7 @@ uv run --frozen --project eval python eval/run_all.py --suites all --modes graph
 Without an API key, run an explicit offline smoke test (reports are permanently stamped `OFFLINE_SMOKE`):
 
 ```bash
-uv run --frozen --project eval python eval/run_all.py --suites all --modes graph,react --allow-offline
+uv run --frozen --project eval python eval/run_all.py --suites all --modes graph,react --allow-offline-smoke
 ```
 
 ## Real 4-Suite Black-Box Eval Results (`2026-12-18` · `REAL_VERIFIED`)
@@ -183,7 +183,7 @@ Every metric below was captured from live services on `main` @ `28efdd9` (UTC `2
 - **Hybrid RAG & Groundedness (`ragas`, `minimax:embo-01`, `hybrid` `topK=5`)**: **100.00%** effective-date pre-filter accuracy, **`Hit@3 / Hit@K / Recall@K / MRR = 100.00% / 100.00% / 100.00% / 1.0000`**, **100.00%** citation grounding rate, and **1.0000** answer faithfulness.
 
 > [!IMPORTANT]
-> **Anti-Fake-Score Enforcement**: `eval/run_all.py` enforces `--require-real-llm` by default. If any single request degrades to `offline-rule` or if RAG reports `hash` embeddings, the runner exits immediately with code `2` and refuses to mark `REAL_VERIFIED`. Offline smoke runs require explicit `--allow-offline` and are permanently stamped `OFFLINE_SMOKE`.
+> **Anti-Fake-Score Enforcement**: `eval/run_all.py` enforces `--require-real-llm` by default. If any single request degrades to `offline-rule` or if RAG reports `hash` embeddings, the runner exits immediately with code `2` and refuses to mark `REAL_VERIFIED`. Offline smoke runs require explicit `--allow-offline-smoke` and are permanently stamped `OFFLINE_SMOKE`.
 
 ## Repository Layout & Docs
 
