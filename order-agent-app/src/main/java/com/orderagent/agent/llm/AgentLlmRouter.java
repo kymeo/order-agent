@@ -1,5 +1,10 @@
 package com.orderagent.agent.llm;
 
+import com.orderagent.agent.advisor.AgentBudgetExceededException;
+import com.orderagent.agent.advisor.LlmCallContext;
+import com.orderagent.agent.advisor.PiiMaskingAdvisor;
+import com.orderagent.agent.advisor.StepAndTokenBudgetAdvisor;
+import com.orderagent.agent.advisor.TraceAndMetricsAdvisor;
 import com.orderagent.agent.config.AgentProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,9 +29,17 @@ public class AgentLlmRouter implements AgentLlmClient {
     private final String model;
     private volatile String activeMode;
 
-    @Autowired
     public AgentLlmRouter(AgentProperties properties, ObjectProvider<ChatModel> chatModels) {
-        this(properties, resolveReal(properties, chatModels), new OfflineRuleLlmClient());
+        this(properties, chatModels, new PiiMaskingAdvisor(), new StepAndTokenBudgetAdvisor(properties),
+                new TraceAndMetricsAdvisor());
+    }
+
+    @Autowired
+    public AgentLlmRouter(AgentProperties properties, ObjectProvider<ChatModel> chatModels,
+                          PiiMaskingAdvisor piiAdvisor, StepAndTokenBudgetAdvisor budgetAdvisor,
+                          TraceAndMetricsAdvisor traceAdvisor) {
+        this(properties, resolveReal(properties, chatModels, piiAdvisor, budgetAdvisor, traceAdvisor),
+                new OfflineRuleLlmClient());
     }
 
     AgentLlmRouter(AgentProperties properties, AgentLlmClient real, AgentLlmClient offline) {
@@ -44,12 +57,16 @@ public class AgentLlmRouter implements AgentLlmClient {
         }
     }
 
-    private static AgentLlmClient resolveReal(AgentProperties properties, ObjectProvider<ChatModel> chatModels) {
+    private static AgentLlmClient resolveReal(AgentProperties properties, ObjectProvider<ChatModel> chatModels,
+                                              PiiMaskingAdvisor piiAdvisor,
+                                              StepAndTokenBudgetAdvisor budgetAdvisor,
+                                              TraceAndMetricsAdvisor traceAdvisor) {
         if (isOfflineOnly(normalizeMode(properties.getLlm().getMode()))) {
             return null;
         }
         ChatModel chatModel = chatModels.getIfAvailable();
-        return chatModel == null ? null : new OpenAiAgentLlmClient(chatModel, properties.getLlm().getModel());
+        return chatModel == null ? null : new OpenAiAgentLlmClient(chatModel, properties.getLlm().getModel(),
+                piiAdvisor, budgetAdvisor, traceAdvisor);
     }
 
     private static String normalizeMode(String mode) {
@@ -72,21 +89,35 @@ public class AgentLlmRouter implements AgentLlmClient {
 
     @Override
     public Proposal analyze(String message, String orderSummary) {
+        return analyze(message, orderSummary, null);
+    }
+
+    @Override
+    public Proposal analyze(String message, String orderSummary, LlmCallContext callContext) {
         if (real == null) {
             activeMode = offline.mode();
-            return offline.analyze(message, orderSummary);
+            return invokeAnalyze(offline, message, orderSummary, callContext);
         }
         try {
-            Proposal proposal = real.analyze(message, orderSummary);
+            Proposal proposal = invokeAnalyze(real, message, orderSummary, callContext);
             activeMode = proposal.mode() == null || proposal.mode().isBlank() ? real.mode() : proposal.mode();
             return proposal;
+        } catch (AgentBudgetExceededException budgetError) {
+            throw budgetError;
         } catch (RuntimeException error) {
             if (!allowFallback) {
                 throw error;
             }
             log.warn("Real LLM call failed ({}); falling back to offline-rule for this call", error.getMessage());
             activeMode = offline.mode();
-            return offline.analyze(message, orderSummary);
+            return invokeAnalyze(offline, message, orderSummary, callContext);
         }
+    }
+
+    private Proposal invokeAnalyze(AgentLlmClient client, String message, String orderSummary,
+                                   LlmCallContext callContext) {
+        return callContext == null
+                ? client.analyze(message, orderSummary)
+                : client.analyze(message, orderSummary, callContext);
     }
 }

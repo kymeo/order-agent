@@ -237,7 +237,7 @@ public class OrderAgentOrchestrator implements AgentOrchestrator {
         return new AgentRunContext(threadId, ticketId, request.userId().trim(),
                 request.orderId() == null || request.orderId().isBlank() ? null : request.orderId().trim(),
                 "tr-" + shortId(), request.message(), mode, approvalId, approvalAmountCents, resume,
-                sink, events, properties.getLlm().getMaxSteps());
+                sink, events, properties.getLlm().getMaxSteps(), properties.getLlm().getMaxTokensPerThread());
     }
 
     private void validate(AgentChatRequest request) {

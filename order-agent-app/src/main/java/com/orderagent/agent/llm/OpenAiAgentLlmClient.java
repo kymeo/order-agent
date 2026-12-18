@@ -2,13 +2,16 @@ package com.orderagent.agent.llm;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.orderagent.common.security.PiiSanitizer;
+import com.orderagent.agent.advisor.LlmCallContext;
+import com.orderagent.agent.advisor.PiiMaskingAdvisor;
+import com.orderagent.agent.advisor.StepAndTokenBudgetAdvisor;
+import com.orderagent.agent.advisor.TraceAndMetricsAdvisor;
+import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
-import org.springframework.ai.chat.client.ChatClient;
 
 /**
- * Real LLM intent/proposal extraction over the OpenAI-compatible endpoint (MiniMax DeepSeek-Flash).
+ * Real LLM intent/proposal extraction over the OpenAI-compatible endpoint with Spring AI CallAdvisor governance.
  */
 public class OpenAiAgentLlmClient implements AgentLlmClient {
 
@@ -22,7 +25,17 @@ public class OpenAiAgentLlmClient implements AgentLlmClient {
     private final String model;
 
     public OpenAiAgentLlmClient(ChatModel chatModel, String model) {
-        this.chatClient = ChatClient.builder(chatModel).defaultSystem(SYSTEM_PROMPT).build();
+        this(chatModel, model, new PiiMaskingAdvisor(), new StepAndTokenBudgetAdvisor(), new TraceAndMetricsAdvisor());
+    }
+
+    public OpenAiAgentLlmClient(ChatModel chatModel, String model,
+                                PiiMaskingAdvisor piiAdvisor,
+                                StepAndTokenBudgetAdvisor budgetAdvisor,
+                                TraceAndMetricsAdvisor traceAdvisor) {
+        this.chatClient = ChatClient.builder(chatModel)
+                .defaultSystem(SYSTEM_PROMPT)
+                .defaultAdvisors(piiAdvisor, budgetAdvisor, traceAdvisor)
+                .build();
         this.model = model;
     }
 
@@ -38,10 +51,17 @@ public class OpenAiAgentLlmClient implements AgentLlmClient {
 
     @Override
     public Proposal analyze(String message, String orderSummary) {
-        ChatResponse response = chatClient.prompt()
-                .user(PiiSanitizer.mask(message == null ? "" : message) + "\n订单信息：" + orderSummary)
-                .call()
-                .chatResponse();
+        return analyze(message, orderSummary, null);
+    }
+
+    @Override
+    public Proposal analyze(String message, String orderSummary, LlmCallContext callContext) {
+        ChatClient.ChatClientRequestSpec request = chatClient.prompt()
+                .user((message == null ? "" : message) + "\n订单信息：" + orderSummary);
+        if (callContext != null) {
+            request = request.advisors(spec -> spec.param(LlmCallContext.CONTEXT_KEY, callContext));
+        }
+        ChatResponse response = request.call().chatResponse();
         if (response == null || response.getResult() == null || response.getResult().getOutput() == null) {
             throw new IllegalStateException("LLM returned no content");
         }

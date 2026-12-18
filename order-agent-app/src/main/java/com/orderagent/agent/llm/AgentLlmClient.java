@@ -1,5 +1,7 @@
 package com.orderagent.agent.llm;
 
+import com.orderagent.agent.advisor.LlmCallContext;
+
 public interface AgentLlmClient {
 
     String mode();
@@ -7,6 +9,10 @@ public interface AgentLlmClient {
     String model();
 
     Proposal analyze(String message, String orderSummary);
+
+    default Proposal analyze(String message, String orderSummary, LlmCallContext callContext) {
+        return analyze(message, orderSummary);
+    }
 
     record Usage(int promptTokens, int completionTokens) {
     }

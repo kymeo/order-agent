@@ -1,5 +1,7 @@
 package com.orderagent.agent.llm;
 
+import com.orderagent.agent.advisor.AgentBudgetExceededException;
+import com.orderagent.agent.advisor.LlmCallContext;
 import com.orderagent.agent.config.AgentProperties;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -113,6 +115,19 @@ class AgentLlmRouterTest {
         assertThat(proposal.mode()).isEqualTo("offline-rule");
         assertThat(router.mode()).isEqualTo("offline-rule");
         verify(real, never()).analyze(any(), any());
+    }
+
+    @Test
+    void autoModeRethrowsBudgetExceededInsteadOfFallingBack() {
+        AgentLlmClient real = mock(AgentLlmClient.class);
+        when(real.mode()).thenReturn("real");
+        when(real.analyze(any(), any(), any())).thenThrow(
+                new AgentBudgetExceededException("TOKENS", 25000, 20000, "token budget exceeded"));
+        AgentLlmRouter router = new AgentLlmRouter(properties("auto"), real, new OfflineRuleLlmClient());
+        LlmCallContext ctx = new LlmCallContext("th-budget", "tr-budget", 8, 20000);
+
+        assertThatThrownBy(() -> router.analyze("申请退款 50 元", "orderId=ORD-A-001", ctx))
+                .isInstanceOf(AgentBudgetExceededException.class);
     }
 
     private AgentProperties properties(String mode) {

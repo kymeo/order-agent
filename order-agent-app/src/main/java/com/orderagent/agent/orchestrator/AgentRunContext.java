@@ -1,5 +1,6 @@
 package com.orderagent.agent.orchestrator;
 
+import com.orderagent.agent.advisor.LlmCallContext;
 import com.orderagent.agent.llm.AgentLlmClient;
 import com.orderagent.agent.thread.ThreadEventRepository;
 import com.orderagent.common.dto.AgentStreamEvent;
@@ -36,6 +37,7 @@ public class AgentRunContext {
     private final Consumer<AgentStreamEvent> sink;
     private final ThreadEventRepository eventRepository;
     private final int maxSteps;
+    private final LlmCallContext llmCallContext;
     private final long startNanos = System.nanoTime();
     private final AtomicBoolean cancelled = new AtomicBoolean(false);
     private final AtomicInteger steps = new AtomicInteger(0);
@@ -47,6 +49,14 @@ public class AgentRunContext {
     public AgentRunContext(String threadId, String ticketId, String userId, String orderId, String traceId,
                            String message, String mode, String approvalId, Long approvalAmountCents, boolean resume,
                            Consumer<AgentStreamEvent> sink, ThreadEventRepository eventRepository, int maxSteps) {
+        this(threadId, ticketId, userId, orderId, traceId, message, mode, approvalId, approvalAmountCents, resume,
+                sink, eventRepository, maxSteps, 20000);
+    }
+
+    public AgentRunContext(String threadId, String ticketId, String userId, String orderId, String traceId,
+                           String message, String mode, String approvalId, Long approvalAmountCents, boolean resume,
+                           Consumer<AgentStreamEvent> sink, ThreadEventRepository eventRepository,
+                           int maxSteps, int maxTokensPerThread) {
         this.threadId = threadId;
         this.ticketId = ticketId;
         this.userId = userId;
@@ -60,6 +70,11 @@ public class AgentRunContext {
         this.sink = sink;
         this.eventRepository = eventRepository;
         this.maxSteps = maxSteps <= 0 ? 8 : maxSteps;
+        this.llmCallContext = new LlmCallContext(threadId, traceId, this.maxSteps, maxTokensPerThread);
+    }
+
+    public LlmCallContext llmCallContext() {
+        return llmCallContext;
     }
 
     public String threadId() {

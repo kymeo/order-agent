@@ -136,7 +136,8 @@ public class OrderAgentWorkflow {
             orderDate = parsedOrderDate == null ? "" : parsedOrderDate.toString();
         }
 
-        AgentLlmClient.Proposal proposal = llm.analyze(context.message(), summarize(orderData));
+        AgentLlmClient.Proposal proposal = llm.analyze(context.message(), summarize(orderData),
+                context.llmCallContext());
         context.recordLlm(proposal.usage(), proposal.mode());
         String intent = proposal.intent() == null ? "OTHER" : proposal.intent();
         Long amount = proposal.amountCents();
