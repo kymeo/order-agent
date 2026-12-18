@@ -5,69 +5,87 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.Locale;
 
 /**
- * llmMode router: offline-rule (forced), real (forced), or auto (real model with deterministic fallback on error).
+ * llmMode router: offline-rule (forced), real (forced), or auto (real model with per-call fallback on error).
  */
 @Component
 public class AgentLlmRouter implements AgentLlmClient {
 
     private static final Logger log = LoggerFactory.getLogger(AgentLlmRouter.class);
 
-    private final OfflineRuleLlmClient offline = new OfflineRuleLlmClient();
-    private final OpenAiAgentLlmClient real;
+    private final AgentLlmClient offline;
+    private final AgentLlmClient real;
     private final boolean allowFallback;
     private final String model;
-    private volatile AgentLlmClient active;
+    private volatile String activeMode;
 
+    @Autowired
     public AgentLlmRouter(AgentProperties properties, ObjectProvider<ChatModel> chatModels) {
+        this(properties, resolveReal(properties, chatModels), new OfflineRuleLlmClient());
+    }
+
+    AgentLlmRouter(AgentProperties properties, AgentLlmClient real, AgentLlmClient offline) {
+        this.offline = offline;
         this.model = properties.getLlm().getModel();
-        String configured = properties.getLlm().getMode() == null ? "auto"
-                : properties.getLlm().getMode().trim().toLowerCase(Locale.ROOT);
-        boolean offlineOnly = "offline-rule".equals(configured) || "offline".equals(configured);
-        ChatModel chatModel = offlineOnly ? null : chatModels.getIfAvailable();
-        if (offlineOnly || chatModel == null) {
+        String configured = normalizeMode(properties.getLlm().getMode());
+        if (isOfflineOnly(configured) || real == null) {
             this.real = null;
             this.allowFallback = false;
-            this.active = offline;
+            this.activeMode = offline.mode();
         } else {
-            this.real = new OpenAiAgentLlmClient(chatModel, model);
+            this.real = real;
             this.allowFallback = !"real".equals(configured);
-            this.active = real;
+            this.activeMode = real.mode();
         }
+    }
+
+    private static AgentLlmClient resolveReal(AgentProperties properties, ObjectProvider<ChatModel> chatModels) {
+        if (isOfflineOnly(normalizeMode(properties.getLlm().getMode()))) {
+            return null;
+        }
+        ChatModel chatModel = chatModels.getIfAvailable();
+        return chatModel == null ? null : new OpenAiAgentLlmClient(chatModel, properties.getLlm().getModel());
+    }
+
+    private static String normalizeMode(String mode) {
+        return mode == null ? "auto" : mode.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean isOfflineOnly(String configured) {
+        return "offline-rule".equals(configured) || "offline".equals(configured);
     }
 
     @Override
     public String mode() {
-        return active.mode();
+        return activeMode;
     }
 
     @Override
     public String model() {
-        return active == offline ? offline.model() : model;
+        return offline.mode().equals(activeMode) ? offline.model() : model;
     }
 
     @Override
     public Proposal analyze(String message, String orderSummary) {
-        AgentLlmClient delegate = active;
-        if (delegate == offline) {
+        if (real == null) {
+            activeMode = offline.mode();
             return offline.analyze(message, orderSummary);
         }
         try {
-            return delegate.analyze(message, orderSummary);
+            Proposal proposal = real.analyze(message, orderSummary);
+            activeMode = proposal.mode() == null || proposal.mode().isBlank() ? real.mode() : proposal.mode();
+            return proposal;
         } catch (RuntimeException error) {
             if (!allowFallback) {
                 throw error;
             }
-            log.warn("Real LLM call failed ({}); switching to offline-rule", error.getMessage());
-            synchronized (this) {
-                if (active == delegate) {
-                    active = offline;
-                }
-            }
+            log.warn("Real LLM call failed ({}); falling back to offline-rule for this call", error.getMessage());
+            activeMode = offline.mode();
             return offline.analyze(message, orderSummary);
         }
     }
