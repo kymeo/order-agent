@@ -36,10 +36,11 @@ public class PolicyReranker {
         for (Candidate candidate : candidates) {
             double coverage = 0;
             if (!queryTokens.isEmpty()) {
-                Set<String> documentTokens = new HashSet<>(PolicyTextTokenizer.tokens(
-                        candidate.title() + " " + candidate.title() + " " + candidate.content()));
-                long matched = queryTokens.stream().filter(documentTokens::contains).count();
-                coverage = (double) matched / queryTokens.size();
+                Set<String> titleTokens = new HashSet<>(PolicyTextTokenizer.tokens(candidate.title()));
+                Set<String> contentTokens = new HashSet<>(PolicyTextTokenizer.tokens(candidate.content()));
+                long titleHits = queryTokens.stream().filter(titleTokens::contains).count();
+                long contentHits = queryTokens.stream().filter(contentTokens::contains).count();
+                coverage = (2.0 * titleHits + 1.0 * contentHits) / (3.0 * queryTokens.size());
             }
             double normalisedFused = maxFused > 0 ? candidate.fusedScore() / maxFused : 0;
             double score = RRF_WEIGHT * normalisedFused + COVERAGE_WEIGHT * coverage;

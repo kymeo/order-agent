@@ -34,4 +34,20 @@ class PolicyRerankerTest {
         assertThat(ranked).extracting(PolicyReranker.Scored::clauseId).containsExactly("A", "B");
         assertThat(ranked.get(0).score()).isGreaterThan(ranked.get(1).score());
     }
+
+    @Test
+    void weightsTitleMatchesDoubleContentMatches() {
+        PolicyReranker reranker = new PolicyReranker();
+        List<PolicyReranker.Candidate> candidates = List.of(
+                new PolicyReranker.Candidate("CONTENT-ONLY", "普通退货说明", "商品拆封后按规则处理。", 0.5),
+                new PolicyReranker.Candidate("TITLE-ONLY", "拆封退货说明", "商品签收后按规则处理。", 0.5));
+
+        List<PolicyReranker.Scored> ranked = reranker.rerank("拆封", candidates);
+
+        assertThat(ranked).extracting(PolicyReranker.Scored::clauseId)
+                .containsExactly("TITLE-ONLY", "CONTENT-ONLY");
+        assertThat(ranked.get(0).score()).isGreaterThan(ranked.get(1).score());
+        assertThat(ranked.get(0).score()).isBetween(0.0, 1.0);
+        assertThat(ranked.get(1).score()).isBetween(0.0, 1.0);
+    }
 }
