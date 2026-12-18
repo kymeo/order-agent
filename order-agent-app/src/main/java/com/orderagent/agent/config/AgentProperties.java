@@ -40,7 +40,7 @@ public class AgentProperties {
         private String mode = "auto";
         private int maxSteps = 8;
         private int maxTokensPerThread = 20000;
-        private String model = "DeepSeek-Flash";
+        private String model = "MiniMax-M3.1-Flash";
         private int timeoutMs = 15000;
 
         public String getMode() {

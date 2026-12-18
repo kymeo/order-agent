@@ -2,16 +2,16 @@ package com.orderagent.agent.web;
 
 import com.orderagent.agent.rag.PolicyIngestService;
 import com.orderagent.agent.rag.PolicyRetriever;
-import com.orderagent.common.dto.PolicyCitationDto;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -31,21 +31,21 @@ public class RagRestController {
     }
 
     @PostMapping("/search")
-    public ResponseEntity<?> search(@RequestBody(required = false) RagSearchRequest request) {
+    public Mono<ResponseEntity<?>> search(@RequestBody(required = false) RagSearchRequest request) {
         if (request == null || request.query() == null || request.query().isBlank()) {
-            return badRequest("query is required");
+            return Mono.just(badRequest("query is required"));
         }
         if (request.shopId() == null || request.shopId().isBlank()) {
-            return badRequest("shopId is required");
+            return Mono.just(badRequest("shopId is required"));
         }
         if (request.orderDate() == null || request.orderDate().isBlank()) {
-            return badRequest("orderDate is required (yyyy-MM-dd)");
+            return Mono.just(badRequest("orderDate is required (yyyy-MM-dd)"));
         }
         LocalDate orderDate;
         try {
             orderDate = LocalDate.parse(request.orderDate());
         } catch (DateTimeParseException error) {
-            return badRequest("orderDate must be yyyy-MM-dd");
+            return Mono.just(badRequest("orderDate must be yyyy-MM-dd"));
         }
         PolicyRetriever.Mode mode;
         try {
@@ -53,17 +53,20 @@ public class RagRestController {
                     ? "hybrid" : request.mode().trim().toLowerCase(Locale.ROOT);
             mode = PolicyRetriever.Mode.valueOf(rawMode.toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException error) {
-            return badRequest("mode must be one of vector, keyword, hybrid");
+            return Mono.just(badRequest("mode must be one of vector, keyword, hybrid"));
         }
+        String query = request.query().trim();
+        String shopId = request.shopId().trim();
         int topK = request.topK() == null ? 0 : request.topK();
-        List<PolicyCitationDto> citations = retriever.retrieve(request.query().trim(), request.shopId().trim(),
-                orderDate, mode, topK);
-        return ResponseEntity.ok(citations);
+        return Mono.fromCallable(() -> retriever.retrieve(query, shopId, orderDate, mode, topK))
+                .subscribeOn(Schedulers.boundedElastic())
+                .<ResponseEntity<?>>map(ResponseEntity::ok);
     }
 
     @PostMapping("/ingest")
-    public PolicyIngestService.IngestReport ingest() {
-        return ingestService.ingest();
+    public Mono<PolicyIngestService.IngestReport> ingest() {
+        return Mono.fromCallable(ingestService::ingest)
+                .subscribeOn(Schedulers.boundedElastic());
     }
 
     private ResponseEntity<Map<String, Object>> badRequest(String message) {

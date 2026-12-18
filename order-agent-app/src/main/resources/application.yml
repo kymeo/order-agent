@@ -47,7 +47,7 @@ order-agent:
     mode: ${LLM_MODE:auto}
     max-steps: 8
     max-tokens-per-thread: 20000
-    model: ${LLM_CHAT_MODEL:DeepSeek-Flash}
+    model: ${LLM_CHAT_MODEL:MiniMax-M3.1-Flash}
     timeout-ms: 15000
   rag:
     top-k: 5
@@ -56,8 +56,8 @@ order-agent:
     embedding:
       provider: ${RAG_EMBEDDING_PROVIDER:auto}
       model: ${RAG_EMBEDDING_MODEL:embo-01}
-      base-url: ${LLM_BASE_URL:https://api.minimaxi.com}
-      api-key: ${LLM_API_KEY:}
+      base-url: ${RAG_EMBEDDING_BASE_URL:${LLM_BASE_URL:https://api.minimaxi.com}}
+      api-key: ${RAG_EMBEDDING_API_KEY:${LLM_API_KEY:}}
       dimension: 1536
       batch-size: 16
       timeout-ms: 20000

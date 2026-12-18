@@ -58,21 +58,25 @@ public class AgentRestController {
     }
 
     @GetMapping(value = "/threads/{threadId}", produces = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<?> thread(@PathVariable String threadId) {
-        return orchestrator.thread(threadId)
-                .<ResponseEntity<?>>map(state -> ResponseEntity.ok(threadView(state)))
-                .orElseGet(() -> ResponseEntity.status(404).body(Map.of("error", "Thread not found")));
+    public Mono<ResponseEntity<?>> thread(@PathVariable String threadId) {
+        return Mono.<ResponseEntity<?>>fromCallable(() -> orchestrator.thread(threadId)
+                        .<ResponseEntity<?>>map(state -> ResponseEntity.ok(threadView(state)))
+                        .orElseGet(() -> ResponseEntity.status(404).body(Map.of("error", "Thread not found"))))
+                .subscribeOn(Schedulers.boundedElastic());
     }
 
     @GetMapping(value = "/threads/{threadId}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public ResponseEntity<?> threadEvents(@PathVariable String threadId) {
-        if (orchestrator.thread(threadId).isEmpty()) {
-            return ResponseEntity.status(404).contentType(MediaType.APPLICATION_JSON)
-                    .body(Map.of("error", "Thread not found"));
-        }
-        Flux<ServerSentEvent<AgentStreamEvent>> flux = Flux.fromIterable(orchestrator.events(threadId))
-                .map(event -> ServerSentEvent.<AgentStreamEvent>builder(event).build());
-        return ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM).body(flux);
+    public Mono<ResponseEntity<?>> threadEvents(@PathVariable String threadId) {
+        return Mono.<ResponseEntity<?>>fromCallable(() -> {
+                    if (orchestrator.thread(threadId).isEmpty()) {
+                        return ResponseEntity.status(404).contentType(MediaType.APPLICATION_JSON)
+                                .body(Map.of("error", "Thread not found"));
+                    }
+                    Flux<ServerSentEvent<AgentStreamEvent>> flux = Flux.fromIterable(orchestrator.events(threadId))
+                            .map(event -> ServerSentEvent.<AgentStreamEvent>builder(event).build());
+                    return ResponseEntity.ok().contentType(MediaType.TEXT_EVENT_STREAM).body(flux);
+                })
+                .subscribeOn(Schedulers.boundedElastic());
     }
 
     @PostMapping(value = "/threads/{threadId}/cancel", produces = MediaType.APPLICATION_JSON_VALUE)

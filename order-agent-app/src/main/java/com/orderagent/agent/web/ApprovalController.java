@@ -31,12 +31,12 @@ public class ApprovalController {
     }
 
     @GetMapping(produces = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<?> list(@RequestParam(required = false) String status) {
-        try {
-            return ResponseEntity.ok(approvalService.list(status));
-        } catch (IllegalArgumentException error) {
-            return ResponseEntity.badRequest().body(Map.of("error", error.getMessage()));
-        }
+    public Mono<ResponseEntity<?>> list(@RequestParam(required = false) String status) {
+        return Mono.fromCallable(() -> approvalService.list(status))
+                .subscribeOn(Schedulers.boundedElastic())
+                .<ResponseEntity<?>>map(ResponseEntity::ok)
+                .onErrorResume(IllegalArgumentException.class,
+                        error -> Mono.just(ResponseEntity.badRequest().body(Map.of("error", error.getMessage()))));
     }
 
     @PostMapping(value = "/{approvalId}/decision", produces = MediaType.APPLICATION_JSON_VALUE)
