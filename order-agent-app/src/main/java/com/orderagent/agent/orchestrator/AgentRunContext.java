@@ -1,5 +1,6 @@
 package com.orderagent.agent.orchestrator;
 
+import com.orderagent.agent.advisor.AgentBudgetExceededException;
 import com.orderagent.agent.advisor.LlmCallContext;
 import com.orderagent.agent.llm.AgentLlmClient;
 import com.orderagent.agent.thread.ThreadEventRepository;
@@ -128,7 +129,8 @@ public class AgentRunContext {
     public void enterStep(String node) {
         int count = steps.incrementAndGet();
         if (count > maxSteps) {
-            throw new IllegalStateException("Step limit exceeded (" + maxSteps + ") at node " + node);
+            throw new AgentBudgetExceededException("STEPS", count, maxSteps,
+                    "Step limit exceeded (" + maxSteps + ") at node " + node);
         }
     }
 
@@ -162,6 +164,7 @@ public class AgentRunContext {
         metrics.put("completionTokens", completionTokens);
         metrics.put("ttftMs", firstTokenMs < 0 ? 0 : firstTokenMs);
         metrics.put("latencyMs", (System.nanoTime() - startNanos) / 1_000_000);
+        metrics.put("mode", mode);
         metrics.put("llmMode", llmMode);
         metrics.put("steps", steps.get());
         return metrics;

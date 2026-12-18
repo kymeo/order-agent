@@ -304,6 +304,75 @@ class OrderAgentOrchestratorTest {
         assertThat(firstEvent(result, "thread").content()).contains("138****8000");
     }
 
+    @Test
+    void reactModeFastRefundUsesReactStepsAndPersistsMode() {
+        AgentRunResult result = orchestrator.runSync(new AgentChatRequest(
+                null, "TK-A-001", "USR-2001", "ORD-A-001", "申请退款 50 元，尺码不合适", "react"));
+
+        assertThat(result.status()).isEqualTo("COMPLETED");
+        assertThat(gateway.submittedRefunds).hasSize(1);
+        List<String> nodes = result.events().stream()
+                .filter(e -> "node".equals(e.type()))
+                .map(AgentStreamEvent::node)
+                .toList();
+        assertThat(nodes).contains("react_step_1", "react_finalize").doesNotContain("analyze");
+        assertThat(result.events()).extracting(AgentStreamEvent::type)
+                .contains("thread", "citation", "guard", "tool_call", "tool_result", "token", "final", "metrics");
+        assertThat(result.metrics().get("mode")).isEqualTo("react");
+        assertThat(result.metrics().get("llmMode")).isEqualTo("offline-rule");
+        ThreadState thread = orchestrator.thread(result.threadId()).orElseThrow();
+        assertThat(thread.data().get("mode")).isEqualTo("react");
+    }
+
+    @Test
+    void reactModeHitlModifyResumePreservesReactModeOnSameThread() {
+        AgentRunResult hitl = orchestrator.runSync(new AgentChatRequest(
+                null, "TK-A-004", "USR-2004", "ORD-A-004", "申请退款 300 元，质量问题", "react"));
+
+        assertThat(hitl.status()).isEqualTo("WAITING_APPROVAL");
+        assertThat(gateway.createdApprovals).hasSize(1);
+        assertThat(gateway.submittedRefunds).isEmpty();
+        String approvalId = String.valueOf(firstEvent(hitl, "interrupt").metadata().get("approval_id"));
+        assertThat(orchestrator.thread(hitl.threadId()).orElseThrow().data().get("mode")).isEqualTo("react");
+
+        ApprovalDecisionResult decided = approvalService.decide(approvalId,
+                new ApprovalDecisionRequest("MODIFY", 15000L, "SUP-07", "同意调整至 150 元"));
+
+        assertThat(decided.approval().status()).isEqualTo(ApprovalStatus.MODIFIED_AND_APPROVED);
+        assertThat(decided.threadId()).isEqualTo(hitl.threadId());
+        assertThat(decided.threadStatus()).isEqualTo("COMPLETED");
+        assertThat(gateway.submittedRefunds).hasSize(1);
+        assertThat(((Number) gateway.submittedRefunds.get(0).get("amount_cents")).longValue()).isEqualTo(15000L);
+        assertThat(gateway.submittedRefunds.get(0).get("approval_id")).isEqualTo(approvalId);
+        assertThat(orchestrator.thread(hitl.threadId()).orElseThrow().data().get("mode")).isEqualTo("react");
+        List<String> resumedNodes = orchestrator.events(hitl.threadId()).stream()
+                .filter(e -> "node".equals(e.type()))
+                .map(AgentStreamEvent::node)
+                .toList();
+        assertThat(resumedNodes).doesNotContain("analyze").contains("react_finalize");
+    }
+
+    @Test
+    void reactModeSseDisconnectCancelsWithoutZombieReservation() throws Exception {
+        CountDownLatch gate = new CountDownLatch(1);
+        CountDownLatch entered = new CountDownLatch(1);
+        gateway.blockNextEvaluate(gate, entered);
+
+        String threadId = "th-react-disconnect";
+        List<AgentStreamEvent> received = new CopyOnWriteArrayList<>();
+        Disposable subscription = orchestrator.stream(new AgentChatRequest(
+                threadId, "TK-A-004", "USR-2004", "ORD-A-004", "申请退款 300 元，质量问题", "react"))
+                .subscribe(received::add);
+        assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+        subscription.dispose();
+        gate.countDown();
+
+        awaitStatus(threadId, "CANCELLED");
+        assertThat(gateway.createdApprovals).isEmpty();
+        assertThat(gateway.submittedRefunds).isEmpty();
+        assertThat(gateway.cancelledReservations).isEmpty();
+    }
+
     private void awaitStatus(String threadId, String expected) throws InterruptedException {
         for (int i = 0; i < 120; i++) {
             ThreadState state = orchestrator.thread(threadId).orElse(null);

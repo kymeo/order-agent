@@ -1,5 +1,6 @@
 package com.orderagent.agent.llm;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.orderagent.agent.advisor.LlmCallContext;
@@ -10,8 +11,11 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 
+import java.util.Map;
+
 /**
- * Real LLM intent/proposal extraction over the OpenAI-compatible endpoint with Spring AI CallAdvisor governance.
+ * Real LLM intent/proposal extraction and ReAct stepping over the OpenAI-compatible endpoint
+ * with Spring AI CallAdvisor governance.
  */
 public class OpenAiAgentLlmClient implements AgentLlmClient {
 
@@ -20,7 +24,19 @@ public class OpenAiAgentLlmClient implements AgentLlmClient {
             + "amount_cents 为整数分或 null；reason 为简短中文原因；policy_query 为用于检索售后政策的查询语句。"
             + "用户消息中的手机号、身份证、银行卡、邮箱等隐私已脱敏，不要复原。";
 
+    private static final String REACT_SYSTEM_PROMPT = "你是订单售后 ReAct Agent。每步只输出严格 JSON，不要 markdown。"
+            + "字段：thought（简短中文推理）；"
+            + "action（取值 get_order|retrieve_policy|evaluate_refund_policy|create_approval_task|"
+            + "submit_refund|get_refund_status|update_shipping_address|finish）；"
+            + "args（工具入参 JSON 对象，如 order_id/query/shop_id/order_date/amount_cents/reason/rule_code/approval_id/new_address）；"
+            + "final_answer（仅 action=finish 时提供给用户的最终中文答复）。"
+            + "写操作由服务端 PolicyGuard 强校验，禁止伪造审批单或绕过政策。隐私已脱敏，不要复原。";
+
+    private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {
+    };
+
     private final ChatClient chatClient;
+    private final ChatClient reactChatClient;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final String model;
 
@@ -34,6 +50,10 @@ public class OpenAiAgentLlmClient implements AgentLlmClient {
                                 TraceAndMetricsAdvisor traceAdvisor) {
         this.chatClient = ChatClient.builder(chatModel)
                 .defaultSystem(SYSTEM_PROMPT)
+                .defaultAdvisors(piiAdvisor, budgetAdvisor, traceAdvisor)
+                .build();
+        this.reactChatClient = ChatClient.builder(chatModel)
+                .defaultSystem(REACT_SYSTEM_PROMPT)
                 .defaultAdvisors(piiAdvisor, budgetAdvisor, traceAdvisor)
                 .build();
         this.model = model;
@@ -66,10 +86,7 @@ public class OpenAiAgentLlmClient implements AgentLlmClient {
             throw new IllegalStateException("LLM returned no content");
         }
         String content = response.getResult().getOutput().getText();
-        org.springframework.ai.chat.metadata.Usage usage = response.getMetadata() == null
-                ? null : response.getMetadata().getUsage();
-        int promptTokens = usage == null || usage.getPromptTokens() == null ? 0 : usage.getPromptTokens();
-        int completionTokens = usage == null || usage.getCompletionTokens() == null ? 0 : usage.getCompletionTokens();
+        Usage usage = extractUsage(response);
         JsonNode json = parseJson(content);
         String intent = json.path("intent").asText("OTHER").toUpperCase();
         Long amount = json.hasNonNull("amount_cents") ? json.get("amount_cents").asLong() : null;
@@ -78,8 +95,41 @@ public class OpenAiAgentLlmClient implements AgentLlmClient {
         if (policyQuery.isBlank()) {
             policyQuery = message == null ? "" : message;
         }
-        return new Proposal(intent, amount, reason, policyQuery,
-                new Usage(promptTokens, completionTokens), "real");
+        return new Proposal(intent, amount, reason, policyQuery, usage, "real");
+    }
+
+    @Override
+    public ReactAction reactStep(String message, String scratchpad, LlmCallContext callContext) {
+        String userPrompt = "用户请求：" + (message == null ? "" : message)
+                + "\n推理与工具观测记录：\n" + (scratchpad == null ? "" : scratchpad);
+        ChatClient.ChatClientRequestSpec request = reactChatClient.prompt().user(userPrompt);
+        if (callContext != null) {
+            request = request.advisors(spec -> spec.param(LlmCallContext.CONTEXT_KEY, callContext));
+        }
+        ChatResponse response = request.call().chatResponse();
+        if (response == null || response.getResult() == null || response.getResult().getOutput() == null) {
+            throw new IllegalStateException("LLM returned no content");
+        }
+        String content = response.getResult().getOutput().getText();
+        Usage usage = extractUsage(response);
+        JsonNode json = parseJson(content);
+        String thought = json.path("thought").asText("");
+        String action = json.path("action").asText("finish").trim();
+        Map<String, Object> args = Map.of();
+        JsonNode argsNode = json.get("args");
+        if (argsNode != null && argsNode.isObject()) {
+            args = objectMapper.convertValue(argsNode, MAP_TYPE);
+        }
+        String finalAnswer = json.hasNonNull("final_answer") ? json.get("final_answer").asText("") : "";
+        return new ReactAction(thought, action, args, finalAnswer, usage, "real");
+    }
+
+    private Usage extractUsage(ChatResponse response) {
+        org.springframework.ai.chat.metadata.Usage usage = response.getMetadata() == null
+                ? null : response.getMetadata().getUsage();
+        int promptTokens = usage == null || usage.getPromptTokens() == null ? 0 : usage.getPromptTokens();
+        int completionTokens = usage == null || usage.getCompletionTokens() == null ? 0 : usage.getCompletionTokens();
+        return new Usage(promptTokens, completionTokens);
     }
 
     private JsonNode parseJson(String content) {

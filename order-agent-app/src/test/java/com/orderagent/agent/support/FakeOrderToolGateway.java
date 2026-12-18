@@ -2,10 +2,12 @@ package com.orderagent.agent.support;
 
 import com.orderagent.agent.gateway.McpToolResult;
 import com.orderagent.agent.gateway.OrderToolGateway;
+import com.orderagent.common.policy.PolicyDecision;
 import com.orderagent.common.policy.PolicyGuard;
 import com.orderagent.common.policy.PolicyGuardResult;
 import com.orderagent.common.policy.PolicyRuleConfig;
 import com.orderagent.common.policy.RefundProposal;
+import com.orderagent.common.state.ApprovalStatus;
 import com.orderagent.common.state.OrderStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -30,6 +32,7 @@ public class FakeOrderToolGateway implements OrderToolGateway {
     public final List<Map<String, Object>> createdApprovals = new CopyOnWriteArrayList<>();
     public final List<Map<String, Object>> cancelledReservations = new CopyOnWriteArrayList<>();
     private final Map<String, String> reservedPrevStatus = new ConcurrentHashMap<>();
+    private final Map<String, InMemoryApproval> inMemoryApprovals = new ConcurrentHashMap<>();
     private final AtomicInteger sequence = new AtomicInteger();
     private final JdbcTemplate jdbc;
     private volatile CountDownLatch evaluateGate;
@@ -49,6 +52,7 @@ public class FakeOrderToolGateway implements OrderToolGateway {
         createdApprovals.clear();
         cancelledReservations.clear();
         reservedPrevStatus.clear();
+        inMemoryApprovals.clear();
         sequence.set(0);
         evaluateGate = null;
         evaluateEntered = null;
@@ -181,6 +185,54 @@ public class FakeOrderToolGateway implements OrderToolGateway {
     @Override
     public McpToolResult submitRefund(String ticketId, String orderId, long amountCents, String reason,
                                       String approvalId) {
+        Map<String, Object> order = orders.get(orderId);
+        if (order == null) {
+            return new McpToolResult(false, null, "DENY", "ERR_ORDER_NOT_FOUND",
+                    "Order not found: " + orderId, Map.of(), false);
+        }
+
+        boolean verifiedSupervisor = false;
+        String supervisorId = null;
+        if (approvalId != null && !approvalId.isBlank()) {
+            VerifiedApproval verified = verifyApproval(approvalId, orderId, amountCents);
+            if (verified != null && reservedPrevStatus.containsKey(orderId)
+                    && "REFUND_PENDING".equals(String.valueOf(order.get("status")))) {
+                verifiedSupervisor = true;
+                supervisorId = verified.supervisorId();
+            }
+        }
+
+        OrderStatus statusForGuard = verifiedSupervisor
+                ? OrderStatus.valueOf(reservedPrevStatus.get(orderId))
+                : OrderStatus.valueOf(String.valueOf(order.get("status")));
+        String shopId = (String) order.get("shopId");
+        LocalDate orderDate = toDate(order.get("orderDate"));
+        LocalDate deliveredDate = order.get("deliveredDate") == null ? null : toDate(order.get("deliveredDate"));
+        LocalDate evaluation = LocalDate.of(2026, 12, 16);
+        PolicyRuleConfig config = configFor(shopId, orderDate);
+        PolicyGuardResult guard = new PolicyGuard(config).evaluateRefund(new RefundProposal(
+                ticketId, orderId, shopId, (String) order.get("userId"), amountCents, reason,
+                (String) order.get("category"), orderDate, deliveredDate, evaluation,
+                ((Number) order.get("paidAmountCents")).longValue(),
+                ((Number) order.get("refundedAmountCents")).longValue(),
+                statusForGuard,
+                Boolean.TRUE.equals(order.get("vipMember")),
+                Boolean.TRUE.equals(order.get("highRiskFlag")),
+                Boolean.TRUE.equals(order.get("openedPackage")),
+                verifiedSupervisor, supervisorId));
+
+        if (guard.decision() == PolicyDecision.DENY || !guard.writeAllowed()) {
+            Map<String, Object> rejectData = new LinkedHashMap<>();
+            if (guard.decision() == PolicyDecision.REQUIRE_HITL) {
+                rejectData.put("requires_approval", true);
+                rejectData.put("requested_amount_cents", amountCents);
+                rejectData.put("order_status", order.get("status"));
+            }
+            return new McpToolResult(false, null, guard.decision().name(), guard.ruleCode(),
+                    guard.reason(), rejectData, false);
+        }
+
+        order.put("status", "REFUND_PENDING");
         Map<String, Object> call = new LinkedHashMap<>();
         call.put("ticket_id", ticketId);
         call.put("order_id", orderId);
@@ -196,8 +248,74 @@ public class FakeOrderToolGateway implements OrderToolGateway {
         data.put("amount_cents", amountCents);
         data.put("order_status", "REFUND_PENDING");
         data.put("refund_status", "PROCESSING");
-        return new McpToolResult(true, "op-fake-" + id, "AUTO_APPROVE_FAST", "AUTO_FAST_UNDER_50_YUAN",
+        if (verifiedSupervisor) {
+            data.put("approval_id", approvalId);
+            data.put("approved_by", supervisorId);
+        }
+        return new McpToolResult(true, "op-fake-" + id, guard.decision().name(), guard.ruleCode(),
                 "Refund submitted", data, false);
+    }
+
+    private VerifiedApproval verifyApproval(String approvalId, String orderId, long amountCents) {
+        if (jdbc != null) {
+            List<Map<String, Object>> rows = jdbc.queryForList(
+                    "SELECT order_id, status, requested_amount_cents, approved_amount_cents, supervisor_id "
+                            + "FROM approval_tasks WHERE approval_id = ?",
+                    approvalId);
+            if (rows.isEmpty()) {
+                return null;
+            }
+            Map<String, Object> row = rows.get(0);
+            String rowOrderId = String.valueOf(row.get("order_id"));
+            String rawStatus = String.valueOf(row.get("status"));
+            String supervisor = row.get("supervisor_id") == null ? null : String.valueOf(row.get("supervisor_id"));
+            ApprovalStatus approvalStatus;
+            try {
+                approvalStatus = ApprovalStatus.valueOf(rawStatus);
+            } catch (IllegalArgumentException ignored) {
+                return null;
+            }
+            Long effectiveAmount = null;
+            if (approvalStatus == ApprovalStatus.APPROVED && row.get("requested_amount_cents") instanceof Number req) {
+                effectiveAmount = req.longValue();
+            } else if (approvalStatus == ApprovalStatus.MODIFIED_AND_APPROVED
+                    && row.get("approved_amount_cents") instanceof Number app) {
+                effectiveAmount = app.longValue();
+            }
+            if (orderId.equals(rowOrderId) && effectiveAmount != null && effectiveAmount == amountCents
+                    && supervisor != null && !supervisor.isBlank()) {
+                return new VerifiedApproval(supervisor.trim());
+            }
+            return null;
+        }
+        InMemoryApproval approval = inMemoryApprovals.get(approvalId);
+        if (approval == null || !orderId.equals(approval.orderId())) {
+            return null;
+        }
+        Long effectiveAmount = approval.status() == ApprovalStatus.APPROVED
+                ? approval.requestedAmountCents()
+                : approval.status() == ApprovalStatus.MODIFIED_AND_APPROVED ? approval.approvedAmountCents() : null;
+        if (effectiveAmount != null && effectiveAmount == amountCents
+                && approval.supervisorId() != null && !approval.supervisorId().isBlank()) {
+            return new VerifiedApproval(approval.supervisorId().trim());
+        }
+        return null;
+    }
+
+    public void approveInMemory(String approvalId, ApprovalStatus status, Long approvedAmountCents,
+                                String supervisorId) {
+        InMemoryApproval existing = inMemoryApprovals.get(approvalId);
+        if (existing != null) {
+            inMemoryApprovals.put(approvalId, new InMemoryApproval(existing.orderId(), existing.requestedAmountCents(),
+                    approvedAmountCents, status, supervisorId));
+        }
+    }
+
+    private record VerifiedApproval(String supervisorId) {
+    }
+
+    private record InMemoryApproval(String orderId, long requestedAmountCents, Long approvedAmountCents,
+                                    ApprovalStatus status, String supervisorId) {
     }
 
     @Override
@@ -213,6 +331,8 @@ public class FakeOrderToolGateway implements OrderToolGateway {
         createdApprovals.add(call);
         int id = sequence.incrementAndGet();
         String approvalId = String.format("AP-FAKE-%04d", id);
+        inMemoryApprovals.put(approvalId, new InMemoryApproval(orderId, amountCents, null,
+                ApprovalStatus.PENDING, null));
         Map<String, Object> reservedOrder = orders.get(orderId);
         if (reservedOrder != null) {
             reservedPrevStatus.putIfAbsent(orderId, String.valueOf(reservedOrder.get("status")));
@@ -263,8 +383,20 @@ public class FakeOrderToolGateway implements OrderToolGateway {
 
     @Override
     public McpToolResult updateShippingAddress(String ticketId, String orderId, String newAddress) {
-        return new McpToolResult(true, "op-fake-address", "AUTO_ADDRESS_UPDATE", "AUTO_ADDRESS_UPDATE", "ok",
-                Map.of("order_id", orderId, "shipping_address", newAddress), false);
+        Map<String, Object> order = orders.get(orderId);
+        if (order == null) {
+            return new McpToolResult(false, null, "DENY", "ERR_ORDER_NOT_FOUND",
+                    "Order not found: " + orderId, Map.of(), false);
+        }
+        PolicyGuardResult guard = new PolicyGuard().evaluateAddressChange(
+                OrderStatus.valueOf(String.valueOf(order.get("status"))), newAddress);
+        if (guard.decision() == PolicyDecision.DENY) {
+            return new McpToolResult(false, null, guard.decision().name(), guard.ruleCode(),
+                    guard.reason(), Map.of(), false);
+        }
+        order.put("shippingAddress", newAddress.trim());
+        return new McpToolResult(true, "op-fake-address", guard.decision().name(), guard.ruleCode(), "ok",
+                Map.of("order_id", orderId, "shipping_address", newAddress.trim()), false);
     }
 
     @Override

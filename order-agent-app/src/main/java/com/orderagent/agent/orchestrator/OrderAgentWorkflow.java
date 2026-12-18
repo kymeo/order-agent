@@ -411,6 +411,7 @@ public class OrderAgentWorkflow {
 
         String approvalId = str(state, "approvalId");
         Map<String, Object> persisted = new LinkedHashMap<>();
+        persisted.put("mode", context.mode());
         persisted.put("message", str(state, "message"));
         persisted.put("intent", str(state, "intent"));
         persisted.put("reason", str(state, "reason"));

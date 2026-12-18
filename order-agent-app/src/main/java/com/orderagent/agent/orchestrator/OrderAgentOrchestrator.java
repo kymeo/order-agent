@@ -34,6 +34,7 @@ public class OrderAgentOrchestrator implements AgentOrchestrator {
     private static final Logger log = LoggerFactory.getLogger(OrderAgentOrchestrator.class);
 
     private final OrderAgentWorkflow workflow;
+    private final ReactAgentRunner reactRunner;
     private final OrderToolGateway gateway;
     private final GraphCheckpointRepository checkpoints;
     private final ThreadEventRepository events;
@@ -41,10 +42,12 @@ public class OrderAgentOrchestrator implements AgentOrchestrator {
     private final AgentProperties properties;
     private final AgentLlmClient llm;
 
-    public OrderAgentOrchestrator(OrderAgentWorkflow workflow, OrderToolGateway gateway,
-                                  GraphCheckpointRepository checkpoints, ThreadEventRepository events,
-                                  AgentRunRegistry registry, AgentProperties properties, AgentLlmClient llm) {
+    public OrderAgentOrchestrator(OrderAgentWorkflow workflow, ReactAgentRunner reactRunner,
+                                  OrderToolGateway gateway, GraphCheckpointRepository checkpoints,
+                                  ThreadEventRepository events, AgentRunRegistry registry,
+                                  AgentProperties properties, AgentLlmClient llm) {
         this.workflow = workflow;
+        this.reactRunner = reactRunner;
         this.gateway = gateway;
         this.checkpoints = checkpoints;
         this.events = events;
@@ -85,8 +88,9 @@ public class OrderAgentOrchestrator implements AgentOrchestrator {
         ThreadState state = checkpoints.find(threadId)
                 .orElseThrow(() -> new ThreadNotFoundException("Unknown thread: " + threadId));
         String message = String.valueOf(state.data().getOrDefault("message", ""));
+        String mode = persistedMode(state);
         AgentChatRequest request = new AgentChatRequest(threadId, state.ticketId(), state.userId(),
-                state.orderId(), message, "graph");
+                state.orderId(), message, mode);
         List<AgentStreamEvent> collected = new CopyOnWriteArrayList<>();
         AgentRunContext context = newContext(request, collected::add, approvalId, approvedAmountCents, true);
         Map<String, Object> meta = new LinkedHashMap<>();
@@ -102,8 +106,9 @@ public class OrderAgentOrchestrator implements AgentOrchestrator {
     public AgentRunResult resumeRejected(String threadId, String approvalId, String comment) {
         ThreadState state = checkpoints.find(threadId)
                 .orElseThrow(() -> new ThreadNotFoundException("Unknown thread: " + threadId));
+        String mode = persistedMode(state);
         AgentChatRequest request = new AgentChatRequest(threadId, state.ticketId(), state.userId(),
-                state.orderId(), String.valueOf(state.data().getOrDefault("message", "")), "graph");
+                state.orderId(), String.valueOf(state.data().getOrDefault("message", "")), mode);
         List<AgentStreamEvent> collected = new CopyOnWriteArrayList<>();
         AgentRunContext context = newContext(request, collected::add, approvalId, null, true);
         Map<String, Object> meta = new LinkedHashMap<>();
@@ -132,6 +137,7 @@ public class OrderAgentOrchestrator implements AgentOrchestrator {
         context.emit("final", "approval", finalAnswer, Map.of("status", status));
         context.emit("metrics", "approval", null, context.metricsMap());
         Map<String, Object> persisted = new LinkedHashMap<>(state.data());
+        persisted.put("mode", mode);
         persisted.put("finalAnswer", finalAnswer);
         persisted.put("status", status);
         persisted.put("approvalId", approvalId);
@@ -155,8 +161,9 @@ public class OrderAgentOrchestrator implements AgentOrchestrator {
                     state.approvalId());
             rolledBack = cancel.ok();
         }
+        String mode = persistedMode(state);
         AgentChatRequest request = new AgentChatRequest(threadId, state.ticketId(), state.userId(),
-                state.orderId(), String.valueOf(state.data().getOrDefault("message", "")), "graph");
+                state.orderId(), String.valueOf(state.data().getOrDefault("message", "")), mode);
         AgentRunContext context = newContext(request, event -> { }, state.approvalId(), null, true);
         Map<String, Object> meta = new LinkedHashMap<>();
         meta.put("approval_id", state.approvalId());
@@ -165,6 +172,7 @@ public class OrderAgentOrchestrator implements AgentOrchestrator {
         meta.put("active_run_cancelled", activeCancelled);
         context.emit("cancelled", "cancel", "已取消审批并回滚预占", meta);
         Map<String, Object> persisted = new LinkedHashMap<>(state.data());
+        persisted.put("mode", mode);
         persisted.put("status", "CANCELLED");
         ThreadState updated = new ThreadState(threadId, state.ticketId(), state.userId(), state.orderId(),
                 state.shopId(), "CANCELLED", state.approvalId(), persisted, state.createdAt(), null);
@@ -188,6 +196,7 @@ public class OrderAgentOrchestrator implements AgentOrchestrator {
         String finalAnswer = "";
         try {
             Map<String, Object> initial = new LinkedHashMap<>();
+            initial.put("mode", context.mode());
             initial.put("message", PiiSanitizer.mask(context.message()));
             checkpoints.save(new ThreadState(context.threadId(), context.ticketId(), context.userId(),
                     context.orderId(), null, "RUNNING", context.approvalId(), initial, null, null));
@@ -200,7 +209,9 @@ public class OrderAgentOrchestrator implements AgentOrchestrator {
                 context.emit("thread", "orchestrator", context.message(), meta);
             }
             registry.register(context.threadId(), context);
-            Map<String, Object> finalState = workflow.run(context);
+            Map<String, Object> finalState = "react".equals(context.mode())
+                    ? reactRunner.run(context)
+                    : workflow.run(context);
             status = String.valueOf(finalState.getOrDefault("status",
                     context.isCancelled() ? "CANCELLED" : "COMPLETED"));
             finalAnswer = String.valueOf(finalState.getOrDefault("finalAnswer", ""));
@@ -210,6 +221,7 @@ public class OrderAgentOrchestrator implements AgentOrchestrator {
             finalAnswer = "处理失败：" + error.getMessage();
             context.emit("error", "orchestrator", finalAnswer, Map.of("status", status));
             Map<String, Object> persisted = new LinkedHashMap<>();
+            persisted.put("mode", context.mode());
             persisted.put("message", PiiSanitizer.mask(context.message()));
             persisted.put("finalAnswer", finalAnswer);
             persisted.put("status", status);
@@ -256,6 +268,17 @@ public class OrderAgentOrchestrator implements AgentOrchestrator {
                 throw new IllegalArgumentException("mode must be graph or react");
             }
         }
+    }
+
+    private String persistedMode(ThreadState state) {
+        Object value = state.data().get("mode");
+        if (value != null) {
+            String normalized = String.valueOf(value).trim().toLowerCase(Locale.ROOT);
+            if ("graph".equals(normalized) || "react".equals(normalized)) {
+                return normalized;
+            }
+        }
+        return "graph";
     }
 
     private String shortId() {

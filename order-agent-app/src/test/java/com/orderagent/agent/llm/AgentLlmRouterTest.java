@@ -130,6 +130,34 @@ class AgentLlmRouterTest {
                 .isInstanceOf(AgentBudgetExceededException.class);
     }
 
+    @Test
+    void reactStepAutoModeFallsBackPerCallAndRecoversWithoutLatching() {
+        AgentLlmClient real = mock(AgentLlmClient.class);
+        when(real.mode()).thenReturn("real");
+        AgentLlmClient.ReactAction realStep = new AgentLlmClient.ReactAction(
+                "查订单", "get_order", java.util.Map.of("order_id", "ORD-A-001"),
+                null, new AgentLlmClient.Usage(11, 7), "real");
+        when(real.reactStep(any(), any(), any()))
+                .thenThrow(new RuntimeException("transient 502"))
+                .thenReturn(realStep)
+                .thenThrow(new AgentBudgetExceededException("STEPS", 9, 8, "step budget exceeded"));
+
+        AgentLlmRouter router = new AgentLlmRouter(properties("auto"), real, new OfflineRuleLlmClient());
+        LlmCallContext ctx = new LlmCallContext("th-react-router", "tr-react-router", 8, 20000);
+
+        AgentLlmClient.ReactAction first = router.reactStep("申请退款 50 元", "ORDER_ID: ORD-A-001\n", ctx);
+        assertThat(first.mode()).isEqualTo("offline-rule");
+        assertThat(first.action()).isEqualTo("get_order");
+        assertThat(router.mode()).isEqualTo("offline-rule");
+
+        AgentLlmClient.ReactAction second = router.reactStep("申请退款 50 元", "ORDER_ID: ORD-A-001\n", ctx);
+        assertThat(second.mode()).isEqualTo("real");
+        assertThat(router.mode()).isEqualTo("real");
+
+        assertThatThrownBy(() -> router.reactStep("申请退款 50 元", "ORDER_ID: ORD-A-001\n", ctx))
+                .isInstanceOf(AgentBudgetExceededException.class);
+    }
+
     private AgentProperties properties(String mode) {
         AgentProperties properties = new AgentProperties();
         properties.getLlm().setMode(mode);

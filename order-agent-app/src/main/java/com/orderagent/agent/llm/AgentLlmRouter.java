@@ -120,4 +120,26 @@ public class AgentLlmRouter implements AgentLlmClient {
                 ? client.analyze(message, orderSummary)
                 : client.analyze(message, orderSummary, callContext);
     }
+
+    @Override
+    public ReactAction reactStep(String message, String scratchpad, LlmCallContext callContext) {
+        if (real == null) {
+            activeMode = offline.mode();
+            return offline.reactStep(message, scratchpad, callContext);
+        }
+        try {
+            ReactAction step = real.reactStep(message, scratchpad, callContext);
+            activeMode = step.mode() == null || step.mode().isBlank() ? real.mode() : step.mode();
+            return step;
+        } catch (AgentBudgetExceededException budgetError) {
+            throw budgetError;
+        } catch (RuntimeException error) {
+            if (!allowFallback) {
+                throw error;
+            }
+            log.warn("Real LLM reactStep failed ({}); falling back to offline-rule for this call", error.getMessage());
+            activeMode = offline.mode();
+            return offline.reactStep(message, scratchpad, callContext);
+        }
+    }
 }
