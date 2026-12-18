@@ -31,6 +31,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * StateGraph topology (Spring AI Alibaba Graph) for the after-sales agent:
@@ -44,7 +46,7 @@ public class OrderAgentWorkflow {
 
     private static final Logger log = LoggerFactory.getLogger(OrderAgentWorkflow.class);
     private static final List<String> STATE_KEYS = List.of(
-            "threadId", "message", "intent", "reason", "policyQuery", "newAddress", "amountCents", "shopId",
+            "runId", "threadId", "message", "intent", "reason", "policyQuery", "newAddress", "amountCents", "shopId",
             "orderDate", "orderData", "citations", "evaluation", "decision", "ruleCode", "approvedAmountCents",
             "approvalId", "writeResult", "finalAnswer", "status", "route");
 
@@ -54,7 +56,7 @@ public class OrderAgentWorkflow {
     private final AgentProperties properties;
     private final GraphCheckpointRepository checkpoints;
     private final CompiledGraph graph;
-    private final Map<String, AgentRunContext> activeContexts = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, AgentRunContext> activeContexts = new ConcurrentHashMap<>();
 
     public OrderAgentWorkflow(OrderToolGateway gateway, PolicyRetriever policyRetriever, AgentLlmClient llm,
                               AgentProperties properties, GraphCheckpointRepository checkpoints) {
@@ -95,19 +97,21 @@ public class OrderAgentWorkflow {
             stateGraph.addEdge("submit_refund", "finalize");
             stateGraph.addEdge("update_address", "finalize");
             stateGraph.addEdge("finalize", StateGraph.END);
-            return stateGraph.compile(CompileConfig.builder().recursionLimit(20).build());
+            return stateGraph.compile(CompileConfig.builder().recursionLimit(20).releaseThread(true).build());
         } catch (Exception error) {
             throw new IllegalStateException("Failed to compile order agent StateGraph", error);
         }
     }
 
     public Map<String, Object> run(AgentRunContext context) {
+        String runId = UUID.randomUUID().toString();
         Map<String, Object> input = new LinkedHashMap<>();
+        input.put("runId", runId);
         input.put("threadId", context.threadId());
-        activeContexts.put(context.threadId(), context);
+        activeContexts.put(runId, context);
         try {
             Optional<OverAllState> result = graph.invoke(input,
-                    RunnableConfig.builder().threadId(context.threadId()).build());
+                    RunnableConfig.builder().threadId(runId).build());
             if (result.isEmpty()) {
                 return Map.of();
             }
@@ -115,12 +119,12 @@ public class OrderAgentWorkflow {
         } catch (Exception error) {
             throw new IllegalStateException("Graph execution failed: " + error.getMessage(), error);
         } finally {
-            activeContexts.remove(context.threadId());
+            activeContexts.remove(runId, context);
         }
     }
 
     private Map<String, Object> analyze(OverAllState state) {
-        AgentRunContext context = context(state);
+        AgentRunContext context = requireContext(state);
         context.enterStep("analyze");
         context.emit("node", "analyze", null, Map.of("phase", "enter"));
         Map<String, Object> updates = new LinkedHashMap<>();
@@ -210,7 +214,7 @@ public class OrderAgentWorkflow {
     }
 
     private Map<String, Object> retrievePolicy(OverAllState state) {
-        AgentRunContext context = context(state);
+        AgentRunContext context = requireContext(state);
         context.enterStep("retrieve_policy");
         context.emit("node", "retrieve_policy", null, Map.of("phase", "enter"));
         List<PolicyCitationDto> citations = List.of();
@@ -243,7 +247,7 @@ public class OrderAgentWorkflow {
     }
 
     private Map<String, Object> evaluatePolicy(OverAllState state) {
-        AgentRunContext context = context(state);
+        AgentRunContext context = requireContext(state);
         context.enterStep("evaluate_policy");
         context.emit("node", "evaluate_policy", null, Map.of("phase", "enter"));
         Map<String, Object> updates = new LinkedHashMap<>();
@@ -298,7 +302,7 @@ public class OrderAgentWorkflow {
     }
 
     private Map<String, Object> createApproval(OverAllState state) {
-        AgentRunContext context = context(state);
+        AgentRunContext context = requireContext(state);
         context.enterStep("create_approval");
         context.emit("node", "create_approval", null, Map.of("phase", "enter"));
         Map<String, Object> updates = new LinkedHashMap<>();
@@ -349,7 +353,7 @@ public class OrderAgentWorkflow {
     }
 
     private Map<String, Object> submitRefund(OverAllState state) {
-        AgentRunContext context = context(state);
+        AgentRunContext context = requireContext(state);
         context.enterStep("submit_refund");
         context.emit("node", "submit_refund", null, Map.of("phase", "enter"));
         Map<String, Object> updates = new LinkedHashMap<>();
@@ -402,7 +406,7 @@ public class OrderAgentWorkflow {
     }
 
     private Map<String, Object> updateAddress(OverAllState state) {
-        AgentRunContext context = context(state);
+        AgentRunContext context = requireContext(state);
         context.enterStep("update_address");
         context.emit("node", "update_address", null, Map.of("phase", "enter"));
         Map<String, Object> updates = new LinkedHashMap<>();
@@ -460,7 +464,7 @@ public class OrderAgentWorkflow {
     }
 
     private Map<String, Object> finalizeRun(OverAllState state) {
-        AgentRunContext context = context(state);
+        AgentRunContext context = requireContext(state);
         context.enterStep("finalize");
         context.emit("node", "finalize", null, Map.of("phase", "enter"));
         Map<String, Object> updates = new LinkedHashMap<>();
@@ -577,10 +581,12 @@ public class OrderAgentWorkflow {
         };
     }
 
-    private AgentRunContext context(OverAllState state) {
-        AgentRunContext context = activeContexts.get(str(state, "threadId"));
+    private AgentRunContext requireContext(OverAllState state) {
+        String runId = str(state, "runId");
+        AgentRunContext context = activeContexts.get(runId);
         if (context == null) {
-            throw new IllegalStateException("Missing run context for thread " + str(state, "threadId"));
+            throw new IllegalStateException("Missing run context for run " + runId
+                    + " (thread " + str(state, "threadId") + ")");
         }
         return context;
     }

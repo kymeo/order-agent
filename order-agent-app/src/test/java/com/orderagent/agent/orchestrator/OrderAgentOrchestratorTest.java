@@ -1,14 +1,20 @@
 package com.orderagent.agent.orchestrator;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.orderagent.agent.advisor.LlmCallContext;
 import com.orderagent.agent.approval.ApprovalConflictException;
 import com.orderagent.agent.approval.ApprovalDecisionResult;
 import com.orderagent.agent.approval.ApprovalService;
+import com.orderagent.agent.config.AgentProperties;
+import com.orderagent.agent.llm.AgentLlmClient;
+import com.orderagent.agent.llm.OfflineRuleLlmClient;
 import com.orderagent.agent.rag.PolicyIngestService;
+import com.orderagent.agent.rag.PolicyRetriever;
 import com.orderagent.agent.support.BizSchemaFixture;
 import com.orderagent.agent.support.FakeGatewayConfig;
 import com.orderagent.agent.support.FakeOrderToolGateway;
 import com.orderagent.agent.thread.GraphCheckpointRepository;
+import com.orderagent.agent.thread.ThreadEventRepository;
 import com.orderagent.agent.thread.ThreadState;
 import com.orderagent.agent.web.AgentChatRequest;
 import com.orderagent.common.dto.AgentStreamEvent;
@@ -58,7 +64,16 @@ class OrderAgentOrchestratorTest {
     private PolicyIngestService ingestService;
 
     @Autowired
+    private PolicyRetriever policyRetriever;
+
+    @Autowired
+    private AgentProperties properties;
+
+    @Autowired
     private GraphCheckpointRepository checkpoints;
+
+    @Autowired
+    private ThreadEventRepository threadEvents;
 
     @Autowired
     private FakeOrderToolGateway gateway;
@@ -441,6 +456,92 @@ class OrderAgentOrchestratorTest {
         assertThat(gateway.createdApprovals).isEmpty();
         assertThat(gateway.submittedRefunds).isEmpty();
         assertThat(gateway.cancelledReservations).isEmpty();
+    }
+
+    @Test
+    void overlappingCancelledRunBlockedInAnalyzeDoesNotCrashWhenFollowUpCompletesOnSameThread() throws Exception {
+        CountDownLatch run1InAnalyze = new CountDownLatch(1);
+        CountDownLatch releaseRun1 = new CountDownLatch(1);
+        OfflineRuleLlmClient delegate = new OfflineRuleLlmClient();
+        AgentLlmClient blockingLlm = new AgentLlmClient() {
+            @Override
+            public String mode() {
+                return delegate.mode();
+            }
+
+            @Override
+            public String model() {
+                return delegate.model();
+            }
+
+            @Override
+            public Proposal analyze(String message, String orderSummary) {
+                return delegate.analyze(message, orderSummary);
+            }
+
+            @Override
+            public Proposal analyze(String message, String orderSummary, LlmCallContext callContext) {
+                if (callContext != null && "tr-race-1".equals(callContext.traceId())) {
+                    run1InAnalyze.countDown();
+                    try {
+                        assertThat(releaseRun1.await(5, TimeUnit.SECONDS)).isTrue();
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException("Interrupted while waiting in analyze", interrupted);
+                    }
+                }
+                return delegate.analyze(message, orderSummary, callContext);
+            }
+        };
+
+        OrderAgentWorkflow workflow = new OrderAgentWorkflow(
+                gateway, policyRetriever, blockingLlm, properties, checkpoints);
+
+        String threadId = "th-concurrent-cancel-followup";
+        List<AgentStreamEvent> run1Events = new CopyOnWriteArrayList<>();
+        List<AgentStreamEvent> run2Events = new CopyOnWriteArrayList<>();
+        AgentRunContext run1Ctx = new AgentRunContext(threadId, "TK-A-004", "USR-2004", "ORD-A-004",
+                "tr-race-1", "申请退款 300 元，质量问题", "graph", null, null, false,
+                run1Events::add, threadEvents, 8, 20000);
+        AgentRunContext run2Ctx = new AgentRunContext(threadId, "TK-A-001", "USR-2001", "ORD-A-001",
+                "tr-race-2", "申请退款 50 元，尺码不合适", "graph", null, null, false,
+                run2Events::add, threadEvents, 8, 20000);
+
+        AtomicReference<Map<String, Object>> run1Result = new AtomicReference<>();
+        AtomicReference<Throwable> run1Error = new AtomicReference<>();
+        Thread run1Thread = new Thread(() -> {
+            try {
+                run1Result.set(workflow.run(run1Ctx));
+            } catch (Throwable error) {
+                run1Error.set(error);
+            }
+        }, "workflow-race-run1");
+
+        run1Thread.start();
+        try {
+            assertThat(run1InAnalyze.await(5, TimeUnit.SECONDS)).isTrue();
+            run1Ctx.cancel();
+
+            // Run 2 starts and completes on the exact same threadId while Run 1 is still blocked in analyze()
+            Map<String, Object> run2Result = workflow.run(run2Ctx);
+            assertThat(run2Result.get("status")).isEqualTo("COMPLETED");
+            assertThat(run2Events).extracting(AgentStreamEvent::type).contains("final").doesNotContain("error");
+            assertThat(gateway.submittedRefunds).hasSize(1);
+            assertThat(gateway.submittedRefunds.get(0).get("order_id")).isEqualTo("ORD-A-001");
+        } finally {
+            releaseRun1.countDown();
+            run1Thread.join(5000);
+        }
+
+        assertThat(run1Thread.isAlive()).isFalse();
+        assertThat(run1Error.get()).as("Cancelled Run 1 must not crash with Missing run context").isNull();
+        assertThat(run1Result.get()).isNotNull();
+        assertThat(run1Result.get().get("status")).isEqualTo("CANCELLED");
+        assertThat(run1Events).extracting(AgentStreamEvent::type)
+                .contains("cancelled")
+                .doesNotContain("error", "tool_call");
+        assertThat(gateway.createdApprovals).isEmpty();
+        assertThat(gateway.submittedRefunds).hasSize(1);
     }
 
     private void awaitStatus(String threadId, String expected) throws InterruptedException {
