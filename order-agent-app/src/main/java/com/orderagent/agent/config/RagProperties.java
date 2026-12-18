@@ -51,7 +51,7 @@ public class RagProperties {
         private String baseUrl = "https://api.minimaxi.com";
         private String apiKey = "";
         private int dimension = 1536;
-        private int batchSize = 16;
+        private int batchSize = 10;
         private int timeoutMs = 20000;
 
         public String getProvider() {

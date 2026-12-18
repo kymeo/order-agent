@@ -9,7 +9,8 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Chooses the embedding provider: explicit minimax/hash, or auto (MiniMax when LLM_API_KEY exists, local hash fallback).
+ * Chooses the embedding provider: explicit openai/minimax/hash, or auto (MiniMax for embo-* or minimax URLs,
+ * OpenAI-compatible otherwise when API key exists, with local hash fallback).
  */
 @Component
 public class EmbeddingClientRouter implements EmbeddingClient {
@@ -17,41 +18,73 @@ public class EmbeddingClientRouter implements EmbeddingClient {
     private static final Logger log = LoggerFactory.getLogger(EmbeddingClientRouter.class);
 
     private final HashingEmbeddingClient hashingClient;
-    private final MiniMaxEmbeddingClient miniMaxClient;
     private final boolean autoFallback;
     private final int dimension;
     private volatile EmbeddingClient active;
 
     public EmbeddingClientRouter(RagProperties properties) {
         RagProperties.Embedding embedding = properties.getEmbedding();
-        String provider = embedding.getProvider() == null ? "auto" : embedding.getProvider().trim().toLowerCase(Locale.ROOT);
+        String configured = embedding.getProvider() == null ? "auto"
+                : embedding.getProvider().trim().toLowerCase(Locale.ROOT);
         this.dimension = embedding.getDimension();
         this.hashingClient = new HashingEmbeddingClient(dimension);
         boolean hasKey = embedding.getApiKey() != null && !embedding.getApiKey().isBlank();
-        if ("hash".equals(provider)) {
-            this.miniMaxClient = null;
+
+        if ("hash".equals(configured)) {
             this.autoFallback = false;
             this.active = hashingClient;
-        } else if ("minimax".equals(provider)) {
-            this.miniMaxClient = hasKey
-                    ? new MiniMaxEmbeddingClient(embedding.getBaseUrl(), embedding.getApiKey(), embedding.getModel(),
-                    dimension, embedding.getTimeoutMs())
-                    : null;
+        } else if ("openai".equals(configured)) {
+            if (!hasKey) {
+                throw new IllegalStateException(
+                        "Embedding provider=openai requires RAG_EMBEDDING_API_KEY or LLM_API_KEY");
+            }
+            this.autoFallback = false;
+            this.active = createOpenAiClient(embedding);
+        } else if ("minimax".equals(configured)) {
             this.autoFallback = false;
             if (hasKey) {
-                this.active = miniMaxClient;
+                this.active = createMiniMaxClient(embedding);
             } else {
                 log.warn("Embedding provider=minimax but LLM_API_KEY is missing; using local hash embeddings");
                 this.active = hashingClient;
             }
-        } else {
-            this.miniMaxClient = hasKey
-                    ? new MiniMaxEmbeddingClient(embedding.getBaseUrl(), embedding.getApiKey(), embedding.getModel(),
-                    dimension, embedding.getTimeoutMs())
-                    : null;
+        } else if ("auto".equals(configured) || configured.isEmpty()) {
             this.autoFallback = true;
-            this.active = hasKey ? miniMaxClient : hashingClient;
+            if (!hasKey) {
+                this.active = hashingClient;
+            } else if (isMiniMaxConfig(embedding.getModel(), embedding.getBaseUrl())) {
+                this.active = createMiniMaxClient(embedding);
+            } else {
+                this.active = createOpenAiClient(embedding);
+            }
+        } else {
+            throw new IllegalArgumentException("Unsupported embedding provider: " + configured);
         }
+    }
+
+    static boolean isMiniMaxConfig(String model, String baseUrl) {
+        String normalizedModel = model == null ? "" : model.trim().toLowerCase(Locale.ROOT);
+        String normalizedBaseUrl = baseUrl == null ? "" : baseUrl.trim().toLowerCase(Locale.ROOT);
+        return normalizedModel.startsWith("embo-") || normalizedBaseUrl.contains("minimax");
+    }
+
+    private OpenAiCompatibleEmbeddingClient createOpenAiClient(RagProperties.Embedding embedding) {
+        return new OpenAiCompatibleEmbeddingClient(
+                embedding.getBaseUrl(),
+                embedding.getApiKey(),
+                embedding.getModel(),
+                dimension,
+                embedding.getBatchSize(),
+                embedding.getTimeoutMs());
+    }
+
+    private MiniMaxEmbeddingClient createMiniMaxClient(RagProperties.Embedding embedding) {
+        return new MiniMaxEmbeddingClient(
+                embedding.getBaseUrl(),
+                embedding.getApiKey(),
+                embedding.getModel(),
+                dimension,
+                embedding.getTimeoutMs());
     }
 
     @Override
@@ -62,6 +95,10 @@ public class EmbeddingClientRouter implements EmbeddingClient {
     @Override
     public String provider() {
         return active.provider();
+    }
+
+    public boolean isRealEmbedding() {
+        return active != hashingClient;
     }
 
     @Override

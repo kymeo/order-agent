@@ -59,7 +59,7 @@ order-agent:
       base-url: ${RAG_EMBEDDING_BASE_URL:${LLM_BASE_URL:https://api.minimaxi.com}}
       api-key: ${RAG_EMBEDDING_API_KEY:${LLM_API_KEY:}}
       dimension: 1536
-      batch-size: 16
+      batch-size: ${RAG_EMBEDDING_BATCH_SIZE:10}
       timeout-ms: 20000
   hitl:
     fast-auto-max-cents: 5000
