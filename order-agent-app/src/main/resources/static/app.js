@@ -294,7 +294,7 @@
     if (state.decision === 'DENY') { return { text: '拒退', tone: 'deny' }; }
     if (state.resumed) { return { text: '已批准退款', tone: 'pass' }; }
     if (state.decision === 'AUTO_APPROVE_FAST') { return { text: '秒退通过', tone: 'pass' }; }
-    if (state.decision === 'AUTO_AUDITED') { return { text: '审核通过', tone: 'pass' }; }
+    if (state.decision === 'AUTO_APPROVE_AUDITED') { return { text: '审核通过', tone: 'pass' }; }
     return { text: '已完成', tone: 'pass' };
   }
 

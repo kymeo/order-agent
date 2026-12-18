@@ -46,6 +46,8 @@ class StaticUiTest {
         assertThat(js.getStatusCode().value()).isEqualTo(200);
         assertThat(js.getHeaders().getContentType().toString()).contains("javascript");
         assertThat(js.getBody())
-                .contains("/api/chat/stream", "/api/approvals", "/api/threads/", "/api/config");
+                .contains("/api/chat/stream", "/api/approvals", "/api/threads/", "/api/config")
+                .contains("'AUTO_APPROVE_AUDITED'")
+                .doesNotContain("'AUTO_AUDITED'");
     }
 }
