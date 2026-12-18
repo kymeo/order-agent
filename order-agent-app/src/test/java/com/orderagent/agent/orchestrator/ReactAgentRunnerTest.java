@@ -11,6 +11,7 @@ import com.orderagent.agent.thread.ThreadEventRepository;
 import com.orderagent.agent.thread.ThreadState;
 import com.orderagent.common.dto.AgentStreamEvent;
 import com.orderagent.common.dto.PolicyCitationDto;
+import com.orderagent.common.state.ApprovalStatus;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -205,6 +206,153 @@ class ReactAgentRunnerTest {
         assertThat(resultRef.get()).isNotNull();
         assertThat(resultRef.get().get("status")).isEqualTo("CANCELLED");
         assertThat(gateway.createdApprovals).isEmpty();
+        assertThat(gateway.submittedRefunds).isEmpty();
+        assertThat(events).extracting(AgentStreamEvent::type).contains("cancelled");
+    }
+
+    @Test
+    void resumedApprovedHitlModifyExecutesSubmitRefundDirectlyWithoutReenteringLlmLoop() {
+        // Turn 1: pause in mode=react via create_approval_task on ORD-A-004 (moves order to REFUND_PENDING)
+        AgentLlmClient turn1Llm = scriptedLlm(List.of(
+                new AgentLlmClient.ReactAction("查询订单", "get_order", Map.of("order_id", "ORD-A-004"),
+                        null, new AgentLlmClient.Usage(20, 10), "real"),
+                new AgentLlmClient.ReactAction("评估政策", "evaluate_refund_policy",
+                        Map.of("order_id", "ORD-A-004", "amount_cents", 35000L, "reason", "尺码偏大"),
+                        null, new AgentLlmClient.Usage(20, 10), "real"),
+                new AgentLlmClient.ReactAction("创建审批单", "create_approval_task",
+                        Map.of("order_id", "ORD-A-004", "amount_cents", 35000L,
+                                "rule_code", "HITL_AMOUNT_EXCEEDS_200_YUAN", "reason", "尺码偏大"),
+                        null, new AgentLlmClient.Usage(20, 10), "real")));
+        ReactAgentRunner turn1Runner = new ReactAgentRunner(gateway, policyRetriever, turn1Llm, checkpoints);
+        List<AgentStreamEvent> turn1Events = new CopyOnWriteArrayList<>();
+        AgentRunContext turn1Ctx = new AgentRunContext("th-react-hitl-modify", "TK-A-004", "USR-2004", "ORD-A-004",
+                "tr-react-hitl-1", "订单 ORD-A-004 的羊绒大衣尺码偏大，请帮我申请全额退款 350 元", "react",
+                null, null, false, turn1Events::add, eventRepository, 8, 20000);
+        Map<String, Object> turn1Result = turn1Runner.run(turn1Ctx);
+
+        assertThat(turn1Result.get("status")).isEqualTo("WAITING_APPROVAL");
+        assertThat(gateway.createdApprovals).hasSize(1);
+        assertThat(gateway.submittedRefunds).isEmpty();
+        String approvalId = String.valueOf(turn1Events.stream()
+                .filter(e -> "interrupt".equals(e.type()))
+                .findFirst().orElseThrow()
+                .metadata().get("approval_id"));
+        gateway.approveInMemory(approvalId, ApprovalStatus.MODIFIED_AND_APPROVED, 18000L, "SUP-EVAL-REACT");
+
+        // Turn 2: real-LLM-like stub that would re-run get_order -> evaluate_refund_policy -> finish (no submit_refund)
+        AtomicInteger resumeLlmCalls = new AtomicInteger();
+        AgentLlmClient nonSubmittingResumeLlm = new AgentLlmClient() {
+            @Override
+            public String mode() {
+                return "real";
+            }
+
+            @Override
+            public String model() {
+                return "DeepSeek-Flash";
+            }
+
+            @Override
+            public Proposal analyze(String message, String orderSummary) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public ReactAction reactStep(String message, String scratchpad, LlmCallContext callContext) {
+                int call = resumeLlmCalls.incrementAndGet();
+                if (call == 1) {
+                    return new ReactAction("查订单", "get_order", Map.of("order_id", "ORD-A-004"),
+                            null, new Usage(30, 15), "real");
+                }
+                if (call == 2) {
+                    return new ReactAction("重评政策", "evaluate_refund_policy",
+                            Map.of("order_id", "ORD-A-004", "amount_cents", 18000L, "reason", "尺码偏大"),
+                            null, new Usage(30, 15), "real");
+                }
+                return new ReactAction("状态不允许退款，结束", "finish", Map.of(),
+                        "订单状态为 REFUND_PENDING，无法提交退款", new Usage(20, 10), "real");
+            }
+        };
+        ReactAgentRunner resumeRunner = new ReactAgentRunner(gateway, policyRetriever,
+                nonSubmittingResumeLlm, checkpoints);
+        List<AgentStreamEvent> resumeEvents = new CopyOnWriteArrayList<>();
+        AgentRunContext resumeCtx = new AgentRunContext("th-react-hitl-modify", "TK-A-004", "USR-2004", "ORD-A-004",
+                "tr-react-hitl-2", "订单 ORD-A-004 的羊绒大衣尺码偏大，请帮我申请全额退款 350 元", "react",
+                approvalId, 18000L, true, resumeEvents::add, eventRepository, 8, 20000);
+
+        Map<String, Object> resumeResult = resumeRunner.run(resumeCtx);
+
+        assertThat(resumeResult.get("status")).isEqualTo("COMPLETED");
+        assertThat(resumeLlmCalls.get()).isZero();
+        assertThat(gateway.submittedRefunds).hasSize(1);
+        assertThat(gateway.submittedRefunds.get(0).get("approval_id")).isEqualTo(approvalId);
+        assertThat(((Number) gateway.submittedRefunds.get(0).get("amount_cents")).longValue()).isEqualTo(18000L);
+        assertThat(resumeEvents).extracting(AgentStreamEvent::type)
+                .contains("node", "tool_call", "tool_result", "token", "final", "metrics");
+        assertThat(resumeEvents).anySatisfy(e -> {
+            assertThat(e.type()).isEqualTo("tool_call");
+            assertThat(e.metadata().get("name")).isEqualTo("submit_refund");
+        });
+        assertThat(resumeEvents).anySatisfy(e -> {
+            assertThat(e.type()).isEqualTo("tool_result");
+            assertThat(e.metadata().get("name")).isEqualTo("submit_refund");
+            assertThat(e.metadata().get("ok")).isEqualTo(true);
+        });
+        AgentStreamEvent metrics = resumeEvents.stream()
+                .filter(e -> "metrics".equals(e.type())).findFirst().orElseThrow();
+        assertThat(metrics.metadata().get("mode")).isEqualTo("react");
+        assertThat(metrics.metadata().get("llmMode")).isEqualTo("real");
+        assertThat(savedCheckpoint.get()).isNotNull();
+        assertThat(savedCheckpoint.get().status()).isEqualTo("COMPLETED");
+        assertThat(savedCheckpoint.get().shopId()).isEqualTo("SHOP_A");
+        assertThat(savedCheckpoint.get().data().get("mode")).isEqualTo("react");
+        assertThat(savedCheckpoint.get().data().get("approvalId")).isEqualTo(approvalId);
+        assertThat(((Number) savedCheckpoint.get().data().get("approvedAmountCents")).longValue()).isEqualTo(18000L);
+    }
+
+    @Test
+    void resumedApprovedOverdueHitlExecutesSubmitRefundDirectly() {
+        gateway.createApprovalTask("TK-A-005", "th-react-hitl-overdue", "ORD-A-005", 9000L,
+                "HITL_OVERDUE_SPECIAL_APPROVAL", "出差耽误");
+        String approvalId = "AP-FAKE-0001";
+        gateway.approveInMemory(approvalId, ApprovalStatus.APPROVED, 9000L, "SUP-EVAL-REACT");
+
+        AgentLlmClient neverCalledLlm = scriptedLlm(List.of(
+                new AgentLlmClient.ReactAction("退出", "finish", Map.of(),
+                        "未退款", new AgentLlmClient.Usage(10, 5), "real")));
+        ReactAgentRunner runner = new ReactAgentRunner(gateway, policyRetriever, neverCalledLlm, checkpoints);
+        List<AgentStreamEvent> events = new CopyOnWriteArrayList<>();
+        AgentRunContext ctx = new AgentRunContext("th-react-hitl-overdue", "TK-A-005", "USR-2005", "ORD-A-005",
+                "tr-react-overdue-2", "订单 ORD-A-005 超期申请退款 90 元", "react",
+                approvalId, 9000L, true, events::add, eventRepository, 8, 20000);
+
+        Map<String, Object> result = runner.run(ctx);
+
+        assertThat(result.get("status")).isEqualTo("COMPLETED");
+        assertThat(gateway.submittedRefunds).hasSize(1);
+        assertThat(gateway.submittedRefunds.get(0).get("approval_id")).isEqualTo(approvalId);
+        assertThat(((Number) gateway.submittedRefunds.get(0).get("amount_cents")).longValue()).isEqualTo(9000L);
+        assertThat(savedCheckpoint.get().data().get("mode")).isEqualTo("react");
+    }
+
+    @Test
+    void cancelledResumedHitlDoesNotSubmitRefund() {
+        gateway.createApprovalTask("TK-A-004", "th-react-hitl-cancel", "ORD-A-004", 35000L,
+                "HITL_AMOUNT_EXCEEDS_200_YUAN", "尺码偏大");
+        String approvalId = "AP-FAKE-0001";
+        gateway.approveInMemory(approvalId, ApprovalStatus.MODIFIED_AND_APPROVED, 18000L, "SUP-EVAL-REACT");
+
+        ReactAgentRunner runner = new ReactAgentRunner(gateway, policyRetriever,
+                new OfflineRuleLlmClient(), checkpoints);
+        List<AgentStreamEvent> events = new CopyOnWriteArrayList<>();
+        AgentRunContext ctx = new AgentRunContext("th-react-hitl-cancel", "TK-A-004", "USR-2004", "ORD-A-004",
+                "tr-react-cancel-resume", "申请退款 350 元", "react",
+                approvalId, 18000L, true, events::add, eventRepository, 8, 20000);
+        ctx.cancel();
+
+        Map<String, Object> result = runner.run(ctx);
+
+        assertThat(result.get("status")).isEqualTo("CANCELLED");
         assertThat(gateway.submittedRefunds).isEmpty();
         assertThat(events).extracting(AgentStreamEvent::type).contains("cancelled");
     }

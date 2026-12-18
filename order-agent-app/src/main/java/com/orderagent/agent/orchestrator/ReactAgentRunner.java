@@ -13,6 +13,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -59,8 +60,74 @@ public class ReactAgentRunner {
         String status = "RUNNING";
         String finalAnswer = "";
 
+        boolean resumeApproved = context.resume()
+                && !approvalId.isBlank()
+                && approvedAmountCents > 0;
+
         try {
-            for (int turn = 1; ; turn++) {
+            if (resumeApproved) {
+                if (context.isCancelled()) {
+                    status = "CANCELLED";
+                } else {
+                    String stepNode = "react_step_1";
+                    context.enterStep(stepNode);
+                    context.recordLlm(null, llm.mode());
+                    context.emit("node", stepNode, null,
+                            Map.of("phase", "enter", "mode", context.mode(), "resumed", true));
+                    String orderId = nullToEmpty(context.orderId());
+                    if (!orderId.isBlank()) {
+                        McpToolResult orderResult = gateway.getOrder(orderId);
+                        if (orderResult.ok()) {
+                            Map<String, Object> data = orderResult.data();
+                            shopId = firstNonBlank(data, "shopId", "shop_id");
+                            LocalDate parsed = dateValue(data, "orderDate", "order_date");
+                            orderDate = parsed == null ? "" : parsed.toString();
+                        }
+                    }
+                    if (context.isCancelled()) {
+                        status = "CANCELLED";
+                        emitStepExit(context, stepNode, "submit_refund", "主管审批恢复已取消");
+                    } else {
+                        requestedAmountCents = approvedAmountCents;
+                        String reason = nullToEmpty(context.message());
+                        Map<String, Object> callArgs = new LinkedHashMap<>();
+                        callArgs.put("ticket_id", context.ticketId());
+                        callArgs.put("order_id", orderId);
+                        callArgs.put("amount_cents", approvedAmountCents);
+                        callArgs.put("reason", reason);
+                        callArgs.put("approval_id", approvalId);
+                        context.emit("tool_call", stepNode, null,
+                                Map.of("name", "submit_refund", "args", callArgs));
+                        McpToolResult result = gateway.submitRefund(context.ticketId(), orderId,
+                                approvedAmountCents, reason, approvalId);
+                        emitToolResult(context, stepNode, "submit_refund", result);
+                        if (result.ok()) {
+                            writeResult = result.data();
+                            decision = nullToEmpty(result.decision());
+                            ruleCode = nullToEmpty(result.ruleCode());
+                            status = "COMPLETED";
+                            finalAnswer = "已提交退款申请：退款金额 " + yuan(approvedAmountCents) + " 元，退款单 "
+                                    + result.data().getOrDefault("refund_id", "") + "，支付流水 "
+                                    + result.data().getOrDefault("txn_id", "")
+                                    + "，订单状态 " + result.data().getOrDefault("order_status", "REFUND_PENDING")
+                                    + "，预计 1-3 个工作日原路退回。";
+                        } else {
+                            decision = nullToEmpty(result.decision());
+                            ruleCode = nullToEmpty(result.ruleCode());
+                            Map<String, Object> guardMeta = new LinkedHashMap<>();
+                            guardMeta.put("decision", decision);
+                            guardMeta.put("rule_code", ruleCode);
+                            guardMeta.put("reason", nullToEmpty(result.message()));
+                            guardMeta.put("write_allowed", false);
+                            context.emit("guard", stepNode, null, guardMeta);
+                            status = "FAILED";
+                            finalAnswer = "退款提交失败（" + ruleCode + "）：" + nullToEmpty(result.message());
+                        }
+                        emitStepExit(context, stepNode, "submit_refund", "主管审批已通过，提交退款并携带审批单号");
+                    }
+                }
+            }
+            for (int turn = 1; !resumeApproved; turn++) {
                 if (context.isCancelled()) {
                     status = "CANCELLED";
                     break;
@@ -528,6 +595,10 @@ public class ReactAgentRunner {
 
     private int intPart(Object value) {
         return value instanceof Number number ? number.intValue() : Integer.parseInt(String.valueOf(value).trim());
+    }
+
+    private String yuan(long cents) {
+        return BigDecimal.valueOf(cents).movePointLeft(2).toPlainString();
     }
 
     private String nullToEmpty(String value) {

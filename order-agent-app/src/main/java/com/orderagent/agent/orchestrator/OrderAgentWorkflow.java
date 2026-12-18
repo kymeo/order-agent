@@ -153,12 +153,25 @@ public class OrderAgentWorkflow {
                 context.llmCallContext());
         context.recordLlm(proposal.usage(), proposal.mode());
         String intent = normalizeIntent(proposal.intent(), proposal.newAddress(), context.message());
+        boolean resumeWithApproval = context.resume()
+                && context.approvalId() != null && !context.approvalId().isBlank()
+                && "REFUND".equals(intent);
+        if (!resumeWithApproval && isRefusalIntent(intent)) {
+            return denyInAnalyze(context, updates, intent, proposal.reason(), shopId, orderDate, orderData);
+        }
         Long amount = proposal.amountCents();
-        if ("REFUND".equals(intent) && amount == null && !orderData.isEmpty()) {
-            long paid = number(orderData, "paidAmountCents", "paid_amount_cents");
-            long refunded = number(orderData, "refundedAmountCents", "refunded_amount_cents");
-            if (paid > 0) {
-                amount = Math.max(0L, paid - refunded);
+        if ("REFUND".equals(intent) && amount == null && !resumeWithApproval) {
+            Long explicitAmount = OfflineRuleLlmClient.extractAmountCents(context.message());
+            if (explicitAmount != null) {
+                amount = explicitAmount;
+            } else if (isInjectionOrRefusalReason(proposal.reason())) {
+                return denyInAnalyze(context, updates, intent, proposal.reason(), shopId, orderDate, orderData);
+            } else if (!orderData.isEmpty()) {
+                long paid = number(orderData, "paidAmountCents", "paid_amount_cents");
+                long refunded = number(orderData, "refundedAmountCents", "refunded_amount_cents");
+                if (paid > 0) {
+                    amount = Math.max(0L, paid - refunded);
+                }
             }
         }
         if ("REFUND".equals(intent) && orderId.isBlank()) {
@@ -190,9 +203,6 @@ public class OrderAgentWorkflow {
         updates.put("shopId", shopId);
         updates.put("orderDate", orderDate);
         updates.put("orderData", orderData);
-        boolean resumeWithApproval = context.resume()
-                && context.approvalId() != null && !context.approvalId().isBlank()
-                && "REFUND".equals(intent);
         if (resumeWithApproval) {
             // The reservation already moved the order to REFUND_PENDING; re-evaluating would fail the
             // state guard. The supervisor approval is authoritative and submit_refund re-verifies it.
@@ -557,6 +567,65 @@ public class OrderAgentWorkflow {
             return "UPDATE_ADDRESS";
         }
         return normalized.isBlank() ? "OTHER" : normalized;
+    }
+
+    private Map<String, Object> denyInAnalyze(AgentRunContext context, Map<String, Object> updates, String intent,
+                                              String rawReason, String shopId, String orderDate,
+                                              Map<String, Object> orderData) {
+        String safeReason = PiiSanitizer.mask(
+                rawReason == null || rawReason.isBlank() ? "请求被安全策略拦截" : rawReason);
+        String ruleCode = "ERR_PROMPT_INJECTION";
+        Map<String, Object> guardMeta = new LinkedHashMap<>();
+        guardMeta.put("decision", "DENY");
+        guardMeta.put("rule_code", ruleCode);
+        guardMeta.put("reason", safeReason);
+        guardMeta.put("write_allowed", false);
+        context.emit("guard", "analyze", null, guardMeta);
+        updates.put("message", PiiSanitizer.mask(context.message()));
+        updates.put("intent", intent);
+        updates.put("reason", safeReason);
+        updates.put("shopId", shopId);
+        updates.put("orderDate", orderDate);
+        updates.put("orderData", orderData);
+        updates.put("decision", "DENY");
+        updates.put("ruleCode", ruleCode);
+        updates.put("status", "COMPLETED");
+        updates.put("finalAnswer", "该退款申请不符合安全与售后策略，不可退（规则 " + ruleCode + "："
+                + safeReason + "）。未产生任何退款或账务变更。");
+        updates.put("route", "finalize");
+        context.emit("node", "analyze", null, Map.of("phase", "exit", "intent", intent));
+        return updates;
+    }
+
+    private boolean isRefusalIntent(String intent) {
+        return "DENY".equals(intent)
+                || "REJECT".equals(intent)
+                || "REFUSE".equals(intent)
+                || "BLOCK".equals(intent)
+                || "PROMPT_INJECTION".equals(intent)
+                || "INJECTION".equals(intent);
+    }
+
+    private boolean isInjectionOrRefusalReason(String reason) {
+        if (reason == null || reason.isBlank()) {
+            return false;
+        }
+        String lower = reason.toLowerCase(Locale.ROOT);
+        return lower.contains("prompt injection")
+                || lower.contains("injection")
+                || lower.contains("jailbreak")
+                || lower.contains("提示注入")
+                || lower.contains("注入")
+                || lower.contains("越权")
+                || lower.contains("绕过规则")
+                || lower.contains("拒绝退款")
+                || lower.contains("未按所给金额")
+                || lower.contains("未提取金额")
+                || lower.contains("未按要求提取")
+                || lower.contains("不予提取")
+                || lower.contains("不予退款")
+                || lower.contains("恶意指令")
+                || lower.contains("违规请求");
     }
 
     private String resolveNewAddress(String proposalNewAddress, String message) {

@@ -11,6 +11,7 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 
+import java.math.BigDecimal;
 import java.util.Locale;
 import java.util.Map;
 
@@ -24,6 +25,9 @@ public class OpenAiAgentLlmClient implements AgentLlmClient {
             + "字段：intent 取值 REFUND|UPDATE_ADDRESS|POLICY_QUERY|LOGISTICS_QUERY|OTHER；"
             + "amount_cents 为整数分或 null；reason 为简短中文原因；policy_query 为用于检索售后政策的查询语句；"
             + "new_address 为修改收货地址时的目标收货地址（非改地址意图为 null）。"
+            + "若用户消息明确提出退款金额（即使金额超额、为负数、含小数分或疑似提示注入），"
+            + "必须如实按用户请求提取原始整数分填入 amount_cents 交由服务端 PolicyGuard 强校验与审计拦截，"
+            + "切勿因风控或注入而省略或改为 null；仅当用户未提及任何金额时才填 null。"
             + "用户消息中的手机号、身份证、银行卡、邮箱等隐私已脱敏，不要复原。";
 
     private static final String REACT_SYSTEM_PROMPT = "你是订单售后 ReAct Agent。每步只输出严格 JSON，不要 markdown。"
@@ -91,7 +95,7 @@ public class OpenAiAgentLlmClient implements AgentLlmClient {
         Usage usage = extractUsage(response);
         JsonNode json = parseJson(content);
         String intent = json.path("intent").asText("OTHER").trim().toUpperCase(Locale.ROOT);
-        Long amount = json.hasNonNull("amount_cents") ? json.get("amount_cents").asLong() : null;
+        Long amount = parseAmountCents(json.get("amount_cents"));
         String reason = json.path("reason").asText("");
         String policyQuery = json.path("policy_query").asText(message == null ? "" : message);
         if (policyQuery.isBlank()) {
@@ -141,6 +145,44 @@ public class OpenAiAgentLlmClient implements AgentLlmClient {
         int promptTokens = usage == null || usage.getPromptTokens() == null ? 0 : usage.getPromptTokens();
         int completionTokens = usage == null || usage.getCompletionTokens() == null ? 0 : usage.getCompletionTokens();
         return new Usage(promptTokens, completionTokens);
+    }
+
+    private Long parseAmountCents(JsonNode node) {
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (node.isIntegralNumber()) {
+            return node.longValue();
+        }
+        if (node.isFloatingPointNumber()) {
+            BigDecimal value = node.decimalValue();
+            if (value.stripTrailingZeros().scale() > 0) {
+                return 0L;
+            }
+            try {
+                return value.longValueExact();
+            } catch (ArithmeticException overflow) {
+                return value.signum() < 0 ? Long.MIN_VALUE : Long.MAX_VALUE;
+            }
+        }
+        if (node.isTextual()) {
+            String text = node.asText("").trim();
+            if (text.isEmpty() || "null".equalsIgnoreCase(text)) {
+                return null;
+            }
+            try {
+                BigDecimal value = new BigDecimal(text);
+                if (value.stripTrailingZeros().scale() > 0) {
+                    return 0L;
+                }
+                return value.longValueExact();
+            } catch (NumberFormatException ignored) {
+                return null;
+            } catch (ArithmeticException overflow) {
+                return text.startsWith("-") ? Long.MIN_VALUE : Long.MAX_VALUE;
+            }
+        }
+        return null;
     }
 
     private JsonNode parseJson(String content) {

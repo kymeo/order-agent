@@ -29,6 +29,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class FakeOrderToolGateway implements OrderToolGateway {
 
     private final Map<String, Map<String, Object>> orders = new ConcurrentHashMap<>();
+    public final List<Map<String, Object>> evaluatedRefunds = new CopyOnWriteArrayList<>();
     public final List<Map<String, Object>> submittedRefunds = new CopyOnWriteArrayList<>();
     public final List<Map<String, Object>> createdApprovals = new CopyOnWriteArrayList<>();
     public final List<Map<String, Object>> cancelledReservations = new CopyOnWriteArrayList<>();
@@ -50,6 +51,7 @@ public class FakeOrderToolGateway implements OrderToolGateway {
     }
 
     public void reset() {
+        evaluatedRefunds.clear();
         submittedRefunds.clear();
         createdApprovals.clear();
         cancelledReservations.clear();
@@ -92,6 +94,8 @@ public class FakeOrderToolGateway implements OrderToolGateway {
                 "2026-12-05", "2026-12-14"));
         orders.put("ORD-A-004", order("ORD-A-004", "SHOP_A", "USR-2004", "APPAREL", 35000, 0, "DELIVERED",
                 "2026-11-30", "2026-12-13"));
+        orders.put("ORD-A-005", order("ORD-A-005", "SHOP_A", "USR-2005", "APPAREL", 9000, 0, "DELIVERED",
+                "2026-11-20", "2026-11-25"));
         Map<String, Object> ordA012 = order("ORD-A-012", "SHOP_A", "USR-2012", "APPAREL", 25000, 0, "PAID",
                 "2026-12-15", null);
         ordA012.put("shippingAddress", "北京市海淀区中关村大街1号");
@@ -103,6 +107,8 @@ public class FakeOrderToolGateway implements OrderToolGateway {
         ordA013.put("shippingAddress", "广州市越秀区中山五路90号");
         ordA013.put("logisticsStatus", "运输中");
         orders.put("ORD-A-013", ordA013);
+        orders.put("ORD-A-014", order("ORD-A-014", "SHOP_A", "USR-2014", "APPAREL", 10000, 4000, "PARTIAL_REFUNDED",
+                "2026-12-01", "2026-12-08"));
         orders.put("ORD-C-005", order("ORD-C-005", "SHOP_C", "USR-4005", "INTIMATE_APPAREL", 5200, 0, "DELIVERED",
                 "2026-09-10", "2026-09-12"));
         orders.put("ORD-B-008", order("ORD-B-008", "SHOP_B", "USR-3008", "ELECTRONICS", 35900, 0, "DELIVERED",
@@ -162,6 +168,12 @@ public class FakeOrderToolGateway implements OrderToolGateway {
                 Thread.currentThread().interrupt();
             }
         }
+        Map<String, Object> evalCall = new LinkedHashMap<>();
+        evalCall.put("ticket_id", ticketId);
+        evalCall.put("order_id", orderId);
+        evalCall.put("amount_cents", amountCents);
+        evalCall.put("reason", reason);
+        evaluatedRefunds.add(evalCall);
         Map<String, Object> order = orders.get(orderId);
         if (order == null) {
             return new McpToolResult(false, null, "ERROR", "ERR_ORDER_NOT_FOUND", "Order not found: " + orderId,

@@ -1,5 +1,6 @@
 package com.orderagent.agent.rag;
 
+import com.orderagent.agent.config.RagProperties;
 import com.orderagent.common.dto.PolicyCitationDto;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
@@ -9,8 +10,14 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -30,6 +37,9 @@ class HybridPolicyRetrieverTest {
 
     @Autowired
     private EmbeddingClient embeddingClient;
+
+    @Autowired
+    private RagProperties ragProperties;
 
     @Autowired
     private JdbcTemplate jdbc;
@@ -162,5 +172,37 @@ class HybridPolicyRetrieverTest {
         List<PolicyCitationDto> vip = retriever.retrieve("VIP 会员 退货期限 延长 多少天", "SHOP_A", orderDate,
                 PolicyRetriever.Mode.KEYWORD, 3);
         assertThat(vip.get(0).clauseId()).isEqualTo("A-2026Q4-WIN-01");
+    }
+
+    @Test
+    void concurrentIngestIsIdempotentWithoutDuplicateKeyError() throws Exception {
+        int workers = 4;
+        ExecutorService pool = Executors.newFixedThreadPool(workers);
+        CountDownLatch ready = new CountDownLatch(workers);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<PolicyIngestService.IngestReport>> futures = new ArrayList<>();
+        try {
+            for (int i = 0; i < workers; i++) {
+                // Separate instances exercise SQL-level ON CONFLICT concurrency in addition to singleton locking
+                PolicyIngestService service = (i == 0)
+                        ? ingestService
+                        : new PolicyIngestService(jdbc, embeddingClient, ragProperties);
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
+                    return service.ingest();
+                }));
+            }
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            for (Future<PolicyIngestService.IngestReport> future : futures) {
+                PolicyIngestService.IngestReport report = future.get(30, TimeUnit.SECONDS);
+                assertThat(report.total()).isEqualTo(42);
+            }
+        } finally {
+            pool.shutdownNow();
+            pool.awaitTermination(5, TimeUnit.SECONDS);
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM policy_chunks", Integer.class)).isEqualTo(42);
     }
 }

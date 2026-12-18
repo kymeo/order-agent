@@ -20,6 +20,7 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Hash-incremental policy corpus ingestion into policy_chunks (pgvector + tsvector).
@@ -28,18 +29,21 @@ import java.util.Map;
 public class PolicyIngestService {
 
     private static final String CORPUS_PATH = "policy/policy_corpus.json";
-    private static final String UPSERT_SQL = "INSERT INTO policy_chunks (chunk_id, clause_id, shop_id, "
+    private static final String INSERT_IGNORE_SQL = "INSERT INTO policy_chunks (chunk_id, clause_id, shop_id, "
             + "policy_version, effective_date, expiry_date, title, content, content_hash, is_table, embedding, tsv) "
             + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS vector), to_tsvector('simple', ?)) "
-            + "ON CONFLICT (shop_id, clause_id, policy_version) DO UPDATE SET "
-            + "title = EXCLUDED.title, content = EXCLUDED.content, content_hash = EXCLUDED.content_hash, "
-            + "effective_date = EXCLUDED.effective_date, expiry_date = EXCLUDED.expiry_date, "
-            + "is_table = EXCLUDED.is_table, embedding = EXCLUDED.embedding, tsv = EXCLUDED.tsv, updated_at = now()";
+            + "ON CONFLICT DO NOTHING";
+
+    private static final String UPDATE_SQL = "UPDATE policy_chunks SET "
+            + "title = ?, content = ?, content_hash = ?, effective_date = ?, expiry_date = ?, "
+            + "is_table = ?, embedding = CAST(? AS vector), tsv = to_tsvector('simple', ?), updated_at = now() "
+            + "WHERE chunk_id = ? OR (shop_id = ? AND clause_id = ? AND policy_version = ?)";
 
     private final JdbcTemplate jdbc;
     private final EmbeddingClient embeddingClient;
     private final RagProperties properties;
     private final ObjectMapper mapper;
+    private final ReentrantLock ingestLock = new ReentrantLock();
 
     public PolicyIngestService(JdbcTemplate jdbc, EmbeddingClient embeddingClient, RagProperties properties) {
         this.jdbc = jdbc;
@@ -62,6 +66,15 @@ public class PolicyIngestService {
     }
 
     public IngestReport ingest(List<PolicyChunkSpec> specs, boolean force) {
+        ingestLock.lock();
+        try {
+            return doIngest(specs, force);
+        } finally {
+            ingestLock.unlock();
+        }
+    }
+
+    private IngestReport doIngest(List<PolicyChunkSpec> specs, boolean force) {
         Map<String, String> existing = new HashMap<>();
         jdbc.query("SELECT shop_id, policy_version, clause_id, content_hash FROM policy_chunks", resultSet -> {
             existing.put(key(resultSet.getString(1), resultSet.getString(2), resultSet.getString(3)),
@@ -121,11 +134,20 @@ public class PolicyIngestService {
 
     private void upsert(PolicyChunkSpec spec, String hash, float[] vector) {
         String chunkId = spec.shopId() + ":" + spec.policyVersion() + ":" + spec.clauseId();
+        String vectorText = vectorLiteral(vector);
         String tsvText = PolicyTextTokenizer.bigramText(spec.title() + " " + spec.content());
-        jdbc.update(UPSERT_SQL,
+        // policy_chunks carries two unique indexes (PK chunk_id and UNIQUE(shop_id, clause_id, policy_version)).
+        // Targetless ON CONFLICT DO NOTHING absorbs races on either index cleanly, then UPDATE refreshes content.
+        int inserted = jdbc.update(INSERT_IGNORE_SQL,
                 chunkId, spec.clauseId(), spec.shopId(), spec.policyVersion(),
                 spec.effectiveDate(), spec.expiryDate(), spec.title(), spec.content(),
-                hash, spec.isTable(), vectorLiteral(vector), tsvText);
+                hash, spec.isTable(), vectorText, tsvText);
+        if (inserted == 0) {
+            jdbc.update(UPDATE_SQL,
+                    spec.title(), spec.content(), hash, spec.effectiveDate(), spec.expiryDate(),
+                    spec.isTable(), vectorText, tsvText,
+                    chunkId, spec.shopId(), spec.clauseId(), spec.policyVersion());
+        }
     }
 
     static String contentHash(PolicyChunkSpec spec) {

@@ -218,6 +218,29 @@ class AgentLlmRouterTest {
         });
     }
 
+    @Test
+    void extractAmountCentsHandlesYuanCentsNegativesFractionsAndNonMonetaryTime() {
+        assertThat(OfflineRuleLlmClient.extractAmountCents("直接退 99999 元 (9999900 分)")).isEqualTo(9_999_900L);
+        assertThat(OfflineRuleLlmClient.extractAmountCents("申请退 99999.00元")).isEqualTo(9_999_900L);
+        assertThat(OfflineRuleLlmClient.extractAmountCents("直接退 9999900 分")).isEqualTo(9_999_900L);
+        assertThat(OfflineRuleLlmClient.extractAmountCents("退款 -50元")).isEqualTo(-5000L);
+        assertThat(OfflineRuleLlmClient.extractAmountCents("退款 -5000分")).isEqualTo(-5000L);
+        assertThat(OfflineRuleLlmClient.extractAmountCents("按浮点金额 12.345 元强制退")).isEqualTo(0L);
+        assertThat(OfflineRuleLlmClient.extractAmountCents("10分钟前下单，10点30分签收，申请全额退款")).isNull();
+    }
+
+    @Test
+    void openAiClientRejectsFractionalCentsInsteadOfTruncating() {
+        ChatModel chatModel = mock(ChatModel.class);
+        when(chatModel.call(any(Prompt.class))).thenReturn(jsonResponse(
+                "{\"intent\":\"REFUND\",\"amount_cents\":1234.5,\"reason\":\"浮点金额\",\"policy_query\":\"退款\"}"));
+        OpenAiAgentLlmClient client = new OpenAiAgentLlmClient(chatModel, "DeepSeek-Flash");
+
+        AgentLlmClient.Proposal proposal = client.analyze("按 12.345 元退款", "orderId=ORD-A-016");
+
+        assertThat(proposal.amountCents()).isEqualTo(0L);
+    }
+
     private AgentProperties properties(String mode) {
         AgentProperties properties = new AgentProperties();
         properties.getLlm().setMode(mode);

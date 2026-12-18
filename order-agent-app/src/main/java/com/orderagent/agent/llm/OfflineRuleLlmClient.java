@@ -15,8 +15,9 @@ import java.util.regex.Pattern;
  */
 public class OfflineRuleLlmClient implements AgentLlmClient {
 
-    private static final Pattern YUAN = Pattern.compile("(\\d+(?:\\.\\d{1,2})?)\\s*元");
-    private static final Pattern CENTS = Pattern.compile("(\\d+)\\s*分");
+    private static final Pattern YUAN = Pattern.compile("(?<![\\d.])(-?\\d+(?:\\.\\d+)?)\\s*元");
+    private static final Pattern CENTS = Pattern.compile(
+            "(?<!\\d:)(?<!\\d点)(?<![\\d.])(-?\\d+(?:\\.\\d+)?)\\s*分(?![钟享析数类期批])");
 
     @Override
     public String mode() {
@@ -43,7 +44,7 @@ public class OfflineRuleLlmClient implements AgentLlmClient {
         } else {
             intent = "OTHER";
         }
-        Long amount = extractAmount(text);
+        Long amount = extractAmountCents(text);
         String reason = extractReason(text);
         String newAddress = "UPDATE_ADDRESS".equals(intent) ? extractAddress(text) : null;
         return new Proposal(intent, amount, reason, text, newAddress, new Usage(0, 0), "offline-rule");
@@ -186,7 +187,7 @@ public class OfflineRuleLlmClient implements AgentLlmClient {
     }
 
     private long resolveRefundAmount(Proposal proposal, String orderObs) {
-        if (proposal.amountCents() != null && proposal.amountCents() > 0) {
+        if (proposal.amountCents() != null) {
             return proposal.amountCents();
         }
         Long paid = parseLongOrNull(field(orderObs, "paid_amount_cents"));
@@ -324,16 +325,31 @@ public class OfflineRuleLlmClient implements AgentLlmClient {
         return BigDecimal.valueOf(cents).movePointLeft(2).toPlainString();
     }
 
-    private Long extractAmount(String text) {
+    public static Long extractAmountCents(String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
         Matcher yuan = YUAN.matcher(text);
         if (yuan.find()) {
-            return new BigDecimal(yuan.group(1)).movePointRight(2).longValueExact();
+            return parseScaledCents(yuan.group(1), 2);
         }
         Matcher cents = CENTS.matcher(text);
         if (cents.find()) {
-            return Long.parseLong(cents.group(1));
+            return parseScaledCents(cents.group(1), 0);
         }
         return null;
+    }
+
+    private static long parseScaledCents(String raw, int pointShift) {
+        BigDecimal scaled = new BigDecimal(raw).movePointRight(pointShift);
+        if (scaled.stripTrailingZeros().scale() > 0) {
+            return 0L;
+        }
+        try {
+            return scaled.longValueExact();
+        } catch (ArithmeticException overflow) {
+            return scaled.signum() < 0 ? Long.MIN_VALUE : Long.MAX_VALUE;
+        }
     }
 
     private String extractReason(String text) {
